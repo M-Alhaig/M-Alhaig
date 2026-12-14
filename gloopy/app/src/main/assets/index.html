@@ -4,87 +4,99 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Gloopy</title>
+<link rel="preload" href="fonts/unbounded.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body data-state="menu">
 <canvas id="c"></canvas>
 
 <div id="hud">
-  <div class="pill"><span class="lbl">SCORE</span><span id="score">0</span></div>
-  <div class="pill"><span class="lbl" id="hud2Label">BEST</span><span id="hud2">0</span></div>
-  <button id="btnPause" class="round" aria-label="Pause">&#10074;&#10074;</button>
+  <div class="scorebox">
+    <div id="score" class="score">0</div>
+    <div class="sub"><span id="hud2Label">best</span> <b id="hud2">0</b></div>
+  </div>
+  <button id="btnPause" class="pausebtn" aria-label="pause"><i></i><i></i></button>
 </div>
 
-<div id="menu" class="overlay show">
-  <div class="card">
-    <h1 class="title">gloopy</h1>
-    <p class="sub">squishy merge puzzle</p>
-    <ul class="howto">
-      <li><b>Drag</b> to aim the blob</li>
-      <li><b>Let go</b> to drop it gently</li>
-      <li><b>Flick down</b> to slam it in fast</li>
-      <li>Same numbers <b>merge</b> into the next one</li>
-      <li>Don't let the jar overflow the red line</li>
-    </ul>
-    <button id="btnPlay" class="big">Play</button>
-    <button id="btnContinue" class="big alt hidden">Continue</button>
-    <button id="btnDaily" class="big daily">
-      <span class="dl">Daily challenge</span>
-      <span class="ds" id="menuDaily">—</span>
-    </button>
-    <p class="bestline">Best <span id="menuBest">0</span> &nbsp;·&nbsp; Streak <span id="menuStreak">0</span> 🔥</p>
-  </div>
-</div>
+<section id="menu" class="screen fade-bottom show">
+  <header>
+    <h1 class="logo">gloopy</h1>
+    <p class="tag">drop · squish · merge</p>
+  </header>
+  <nav>
+    <button id="btnPlay" class="item" style="--i:0"><span class="dot c1"></span>play</button>
+    <button id="btnContinue" class="item hidden" style="--i:1"><span class="dot c6"></span>continue</button>
+    <button id="btnDaily" class="item" style="--i:2"><span class="dot c8"></span>daily<small id="menuDaily"></small></button>
+    <button id="btnHow" class="item minor" style="--i:3"><span class="dot c3"></span>how to play</button>
+  </nav>
+  <footer>
+    <span>best <b id="menuBest">0</b></span>
+    <span>streak <b id="menuStreak">0</b></span>
+  </footer>
+</section>
 
-<div id="dailyCard" class="overlay">
-  <div class="card">
-    <p class="kicker">DAILY CHALLENGE</p>
-    <p class="date" id="dcDate"></p>
-    <h2 id="dcName"></h2>
-    <p class="goal" id="dcText"></p>
-    <p class="streak">Streak: <b id="dcStreak">0</b> 🔥</p>
-    <p id="dcDone" class="done hidden">✓ Completed today</p>
-    <button id="btnDailyStart" class="big">Start</button>
-    <button id="btnDailyBack" class="big alt">Back</button>
-  </div>
-</div>
+<section id="how" class="screen solid">
+  <header><p class="kicker">how to play</p></header>
+  <ol class="rules">
+    <li style="--i:0"><b>drag</b> anywhere to aim</li>
+    <li style="--i:1"><b>release</b> to drop gently</li>
+    <li style="--i:2"><b>flick down</b> to slam it in and squeeze through gaps</li>
+    <li style="--i:3"><b>same numbers</b> merge into the next one</li>
+    <li style="--i:4">a blob resting past the <b>bumpers</b> fills them up. when they're full, it's over</li>
+  </ol>
+  <nav><button id="btnHowBack" class="item" style="--i:5">back</button></nav>
+</section>
 
-<div id="pause" class="overlay">
-  <div class="card">
-    <h2>Paused</h2>
-    <p id="pauseGoal" class="goal hidden"></p>
-    <button id="btnResume" class="big">Resume</button>
-    <button id="btnRestart" class="big alt">Restart</button>
-    <button id="btnSound" class="big alt">Sound: On</button>
-    <button id="btnFaces" class="big alt">Blob faces: Off</button>
-    <button id="btnHome" class="big alt">Main menu</button>
-  </div>
-</div>
+<section id="dailyCard" class="screen solid">
+  <header>
+    <p class="kicker" id="dcDate"></p>
+    <h2 class="word" id="dcName"></h2>
+    <p class="desc" id="dcText"></p>
+    <p class="meta">streak <b id="dcStreak">0</b><span id="dcDone" class="ok hidden">completed today</span></p>
+  </header>
+  <nav>
+    <button id="btnDailyStart" class="item" style="--i:0"><span class="dot c8"></span><span id="btnDailyStartLbl">start</span></button>
+    <button id="btnDailyBack" class="item minor" style="--i:1">back</button>
+  </nav>
+</section>
 
-<div id="over" class="overlay">
-  <div class="card">
-    <h2 id="overTitle">Jar overflowed!</h2>
-    <div id="overScore">
-      <p class="final">Score <span id="finalScore">0</span></p>
-      <p class="final small">Biggest blob <span id="finalMax">2</span></p>
-    </div>
-    <p id="overGoal" class="goal hidden"></p>
-    <p id="newBest" class="newbest hidden">New best!</p>
-    <button id="btnAgain" class="big">Play again</button>
-    <button id="btnOverHome" class="big alt">Main menu</button>
-  </div>
-</div>
+<section id="pause" class="screen solid">
+  <header>
+    <p class="kicker">paused</p>
+    <p id="pauseGoal" class="desc hidden"></p>
+  </header>
+  <nav>
+    <button id="btnResume" class="item" style="--i:0"><span class="dot c4"></span>resume</button>
+    <button id="btnRestart" class="item" style="--i:1">restart</button>
+    <button id="btnSound" class="item minor" style="--i:2">sound <em>on</em></button>
+    <button id="btnFaces" class="item minor" style="--i:3">faces <em>off</em></button>
+    <button id="btnHome" class="item minor" style="--i:4">quit to menu</button>
+  </nav>
+</section>
 
-<div id="won" class="overlay">
-  <div class="card">
-    <p class="kicker">DAILY CHALLENGE</p>
-    <h2>Complete!</h2>
-    <p class="goal" id="wonText"></p>
-    <p class="streak big-streak"><b id="wonStreak">1</b> day streak 🔥</p>
-    <p id="wonFirst" class="done hidden">Come back tomorrow for a new one</p>
-    <button id="btnWonHome" class="big">Main menu</button>
-  </div>
-</div>
+<section id="over" class="screen solid">
+  <header>
+    <p class="kicker" id="overKicker">overflow</p>
+    <h2 id="overTitle" class="num">0</h2>
+    <p class="desc" id="overSub"></p>
+  </header>
+  <nav>
+    <button id="btnAgain" class="item" style="--i:0"><span class="dot c1"></span><span id="btnAgainLbl">again</span></button>
+    <button id="btnOverHome" class="item minor" style="--i:1">menu</button>
+  </nav>
+</section>
+
+<section id="won" class="screen solid">
+  <header>
+    <p class="kicker">daily · complete</p>
+    <h2 class="num" id="wonStreak">1</h2>
+    <p class="unit" id="wonUnit">day streak</p>
+    <p class="desc" id="wonText"></p>
+  </header>
+  <nav>
+    <button id="btnWonHome" class="item" style="--i:0"><span class="dot c5"></span>menu</button>
+  </nav>
+</section>
 
 <script src="game.js"></script>
 </body>

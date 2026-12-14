@@ -109,8 +109,8 @@
     if (H > 960) H = 960;
     offX = (sw - W * scale) / 2;
     offY = (sh - H * scale) / 2;
-    const hudWorld = 70 / scale;
-    LAUNCH_Y = Math.max(108, hudWorld + 52);
+    const hudWorld = 92 / scale;
+    LAUNCH_Y = Math.max(118, hudWorld + 44);
     DANGER_Y = LAUNCH_Y + 48;
     JAR.top = DANGER_Y - 26;
     JAR.bot = H - 22;
@@ -119,22 +119,22 @@
   }
 
   // ---------------------------------------------------------------- blob look
-  // vivid flat colours that pop on the dark background
+  // flat, bold colours on black
   const COLORS = [
     null,
-    '#ff4f81', // 2
-    '#ff9636', // 4
-    '#ffd02e', // 8
-    '#7ee05a', // 16
-    '#22d8b8', // 32
-    '#3aa0ff', // 64
-    '#6d63ff', // 128
-    '#b45cff', // 256
-    '#ff4fd1', // 512
-    '#ff3b3b', // 1024
-    '#f4f1e8', // 2048
-    '#9fe8ff', // 4096
-    '#ffb3d1', // 8192+
+    '#ff4d6d', // 2
+    '#ff8a3d', // 4
+    '#ffd23f', // 8
+    '#b8f35a', // 16
+    '#3ddc97', // 32
+    '#2ec4f0', // 64
+    '#4d7cff', // 128
+    '#9b5cff', // 256
+    '#f15bf7', // 512
+    '#ff2e2e', // 1024
+    '#ffffff', // 2048
+    '#c8c8c8', // 4096
+    '#8e8e8e', // 8192+
   ];
   const colorFor = (k) => COLORS[Math.min(k, COLORS.length - 1)];
   function shade(hex, f) { // f > 0 lightens, f < 0 darkens
@@ -427,6 +427,8 @@
   }
 
   // ---------------------------------------------------------------- game state
+  const FONT = '"Unb", "Arial Black", sans-serif';
+  const LOSS_TIME = 3;     // seconds a blob may sit past the bumpers
   const S = {
     state: 'menu',     // menu | play | paused | over | won
     mode: 'classic',   // classic | daily
@@ -441,6 +443,7 @@
     readyT: 0,
     holding: false,
     particles: [],
+    rings: [],
     popups: [],
     danger: 0,
     warnT: 0,
@@ -451,7 +454,11 @@
     dropsLeft: Infinity,
     quietT: 0,         // time since last launch or merge
     squishT: 0,
+    spawnT: 0,         // menu background spawner
+    knock: 0,          // bumper knock animation after a loss
+    hint: store.get('gloopy.hinted', '') !== '1',
   };
+  const attract = () => S.state === 'menu';
 
   function rollK() {
     const r = S.rng();
@@ -467,10 +474,16 @@
   }
 
   function resetBoard() {
-    S.blobs = []; S.particles = []; S.popups = [];
-    S.score = 0; S.maxK = 1; S.danger = 0;
+    S.blobs = []; S.particles = []; S.popups = []; S.rings = [];
+    S.score = 0; S.maxK = 1; S.danger = 0; S.knock = 0;
     S.chain = 0; S.bestChain = 0; S.quietT = 0;
     S.aimX = W / 2; S.readyT = 0.2; S.holding = false;
+  }
+
+  function startPlay() {
+    S.state = 'play';
+    setState();
+    updateHud();
   }
 
   function newGame() {
@@ -478,9 +491,8 @@
     jarWidth = 1; layout();
     resetBoard();
     S.curK = rollK(); S.nextK = rollK();
-    S.state = 'play';
     store.set('gloopy.save', '');
-    updateHud();
+    startPlay();
   }
 
   function newDaily() {
@@ -491,8 +503,7 @@
     resetBoard();
     S.maxK = c.minK || 1;
     S.curK = rollK(); S.nextK = rollK();
-    S.state = 'play';
-    updateHud();
+    startPlay();
   }
 
   function saveGame() {
@@ -520,8 +531,7 @@
         b.age = 5; b.landed = true; return b;
       });
       S.score = d.score; S.maxK = d.maxK; S.curK = d.curK; S.nextK = d.nextK;
-      S.state = 'play';
-      updateHud();
+      startPlay();
       return true;
     } catch (e) { return false; }
   }
@@ -537,8 +547,19 @@
     S.readyT = 0.45;
     S.chain = 0; S.quietT = 0;
     if (S.dropsLeft !== Infinity) S.dropsLeft--;
+    if (S.hint) { S.hint = false; store.set('gloopy.hinted', '1'); }
     sfx.launch(Math.min(1, vy / 2000));
     updateHud();
+  }
+
+  function burst(x, y, k, r) {
+    const col = colorFor(k);
+    S.rings.push({ x, y, r0: r * 0.7, r1: r * 1.9, t: 0, life: 0.42, c: col, w: Math.max(3, r * 0.12) });
+    const n = 6 + Math.min(10, k);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + Math.random() * 0.4, sp = 160 + Math.random() * 200;
+      S.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.35 + Math.random() * 0.2, t: 0, r: 2.5 + Math.random() * 2.5, c: col });
+    }
   }
 
   function merge(A, B) {
@@ -554,20 +575,17 @@
     nb.age = Math.max(A.age, B.age);
     nb.landed = true;
     S.blobs.push(nb);
+    burst(x, y, k, nb.r);
+    if (attract()) return;
     S.score += nb.value;
     if (k > S.maxK) S.maxK = k;
     S.chain++; S.quietT = 0;
     if (S.chain > S.bestChain) S.bestChain = S.chain;
-    const col = palFor(k).light;
-    for (let i = 0; i < 14 + k * 2; i++) {
-      const a = Math.random() * Math.PI * 2, sp = 120 + Math.random() * 260;
-      S.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 120, life: 0.5 + Math.random() * 0.3, t: 0, r: 2 + Math.random() * 3.5, c: col });
-    }
-    S.popups.push({ x, y: y - nb.r * 0.6, text: (S.chain > 1 ? `x${S.chain}  ` : '') + '+' + nb.value, t: 0, k });
+    S.popups.push({ x, y: y - nb.r * 0.5, text: '+' + nb.value, chain: S.chain, t: 0, k });
     if (k >= 7) S.shake = Math.min(10, 2 + k * 0.8);
     sfx.merge(k, S.chain);
     vibrate(k >= 8 ? 35 : 15);
-    updateHud();
+    updateHud(true);
   }
 
   function step() {
@@ -616,7 +634,7 @@
     }
     for (const b of blobs) b.centroid();
     S.squishT -= DT;
-    if (impact > 500 && S.squishT <= 0) { sfx.squish(); S.squishT = 0.1; }
+    if (!attract() && impact > 500 && S.squishT <= 0) { sfx.squish(); S.squishT = 0.1; }
 
     for (let i = 0; i < blobs.length; i++) {
       for (let j = i + 1; j < blobs.length; j++) {
@@ -633,7 +651,7 @@
     if (mergeCand.length) S.blobs = S.blobs.filter(b => !b.dead);
     S.quietT += DT;
 
-    // overflow check
+    // loss check: a settled blob past the bumpers fills the bumper meter
     let worst = 0;
     for (const b of S.blobs) {
       if (b.age < 1.3) { b.overT = 0; continue; }
@@ -641,111 +659,156 @@
       else b.overT = Math.max(0, b.overT - DT * 2);
       if (b.overT > worst) worst = b.overT;
     }
-    S.danger = Math.min(1, worst / 3);
+    if (attract()) {
+      // menu background: when the jar gets full, pop everything and start over
+      if (worst > 0.2) {
+        for (const b of S.blobs) burst(b.cx, b.cy, b.k, b.r);
+        S.blobs = [];
+      }
+      return;
+    }
+    S.danger = Math.min(1, worst / LOSS_TIME);
     if (worst > 0) {
       S.warnT -= DT;
       if (S.warnT <= 0) { sfx.warn(); S.warnT = 0.5 - S.danger * 0.3; }
     }
     if (S.mode === 'daily') checkDaily();
-    if (S.state === 'play' && worst >= 3) gameOver();
+    if (S.state === 'play' && worst >= LOSS_TIME) gameOver();
   }
 
   function dailyProgress() {
     const c = S.daily; if (!c) return null;
-    if (c.type === 'score') return { label: 'DROPS LEFT', value: String(S.dropsLeft), done: S.score >= c.score };
-    if (c.type === 'chain') return { label: 'BEST CHAIN', value: `${S.bestChain}/${c.chain}`, done: S.bestChain >= c.chain };
-    return { label: 'GOAL', value: `${2 ** S.maxK}/${2 ** c.target}`, done: S.maxK >= c.target };
+    if (c.type === 'score') return { label: `goal ${c.score} · drops left`, value: String(S.dropsLeft), done: S.score >= c.score };
+    if (c.type === 'chain') return { label: 'best chain', value: `${S.bestChain} / ${c.chain}`, done: S.bestChain >= c.chain };
+    return { label: 'goal', value: `${2 ** S.maxK} / ${2 ** c.target}`, done: S.maxK >= c.target };
   }
 
   function checkDaily() {
     const p = dailyProgress();
     if (p.done) { winDaily(); return; }
     // out of drops: wait for the jar to settle, then it's over
-    if (S.dropsLeft <= 0 && S.quietT > 2.5) failDaily('Out of drops!');
+    if (S.dropsLeft <= 0 && S.quietT > 2.5) failDaily('out of drops');
+  }
+
+  function endScreen(id, delay) {
+    setState();
+    setTimeout(() => { if (S.state === 'over' || S.state === 'won') show(id); }, delay);
   }
 
   function winDaily() {
     S.state = 'won';
-    const first = !doneDays().includes(S.daily.key);
     markDone(S.daily.key);
     sfx.win(); vibrate(60);
-    $('wonStreak').textContent = streak();
+    const n = streak();
+    $('wonStreak').textContent = n;
+    $('wonUnit').textContent = n === 1 ? 'day streak' : 'day streak';
     $('wonText').textContent = S.daily.text;
-    $('wonFirst').classList.toggle('hidden', !first);
-    setTimeout(() => show('won'), 500);
+    endScreen('won', 700);
   }
 
   function failDaily(reason) {
     S.state = 'over';
+    S.knock = reason === 'overflow' ? 1 : 0;
     sfx.over(); vibrate(120);
+    $('overKicker').textContent = 'daily · failed';
     $('overTitle').textContent = reason;
-    $('overScore').classList.add('hidden');
-    $('overGoal').classList.remove('hidden');
-    $('overGoal').textContent = S.daily.text;
-    $('newBest').classList.add('hidden');
-    $('btnAgain').textContent = 'Try again';
-    setTimeout(() => show('over'), 600);
+    $('overTitle').className = 'word';
+    $('overSub').textContent = S.daily.text;
+    $('btnAgainLbl').textContent = 'retry';
+    endScreen('over', 1100);
   }
 
   function gameOver() {
-    if (S.mode === 'daily') { failDaily('Jar overflowed!'); return; }
+    if (S.mode === 'daily') { failDaily('overflow'); return; }
     S.state = 'over';
+    S.knock = 1;
     store.set('gloopy.save', '');
     const isBest = S.score > S.best;
     if (isBest) { S.best = S.score; store.set('gloopy.best', S.best); }
     sfx.over(); vibrate(120);
-    $('overTitle').textContent = 'Jar overflowed!';
-    $('overScore').classList.remove('hidden');
-    $('overGoal').classList.add('hidden');
-    $('finalScore').textContent = S.score;
-    $('finalMax').textContent = Math.pow(2, S.maxK);
-    $('newBest').classList.toggle('hidden', !isBest);
-    $('btnAgain').textContent = 'Play again';
+    $('overKicker').textContent = isBest ? 'overflow · new best' : 'overflow';
+    $('overTitle').textContent = S.score;
+    $('overTitle').className = 'num';
+    $('overSub').textContent = `biggest ${2 ** S.maxK}   ·   best ${S.best}`;
+    $('btnAgainLbl').textContent = 'again';
     updateHud();
-    setTimeout(() => show('over'), 600);
+    endScreen('over', 1100);
   }
 
   // ---------------------------------------------------------------- rendering
-  function roundRectPath(x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + r); ctx.lineTo(x + w, y + h - r);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h); ctx.lineTo(x + r, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - r); ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
-    ctx.closePath();
-  }
-
-  let bgGrad = null, bgH = 0;
   function drawBackground() {
-    if (!bgGrad || bgH !== H) {
-      bgGrad = ctx.createLinearGradient(0, 0, 0, H);
-      bgGrad.addColorStop(0, '#171a26'); bgGrad.addColorStop(1, '#0c0d13');
-      bgH = H;
-    }
-    ctx.fillStyle = bgGrad;
+    ctx.fillStyle = '#060606';
     ctx.fillRect(-offX / scale - 20, -offY / scale - 20, (cv.width / dpr) / scale + 40, (cv.height / dpr) / scale + 40);
   }
 
   function drawJar() {
     const { l, r, top, bot } = JAR;
-    const pad = 5;
-    roundRectPath(l - pad, top, r - l + pad * 2, bot - top + pad, JAR.rad);
-    ctx.fillStyle = 'rgba(255,255,255,0.025)';
-    ctx.fill();
-    ctx.lineWidth = 3; ctx.strokeStyle = '#2b3044'; ctx.stroke();
-    // danger line
-    const pulse = S.danger > 0 ? 0.5 + 0.5 * Math.sin(S.time * 18) : 0;
-    ctx.save();
-    ctx.setLineDash([8, 8]);
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = S.danger > 0 ? `rgba(255,70,90,${0.55 + pulse * 0.45})` : 'rgba(255,80,110,0.28)';
-    ctx.beginPath(); ctx.moveTo(l, DANGER_Y); ctx.lineTo(r, DANGER_Y); ctx.stroke();
-    ctx.restore();
-    if (S.danger > 0) {
-      ctx.fillStyle = `rgba(255,50,70,${0.05 + S.danger * 0.14 * pulse})`;
-      ctx.fillRect(l, top, r - l, DANGER_Y - top);
+    const rad = 26;
+    // U-shaped jar: two walls and a rounded floor, nothing else
+    ctx.lineWidth = 2.5; ctx.lineCap = 'round'; ctx.strokeStyle = '#262626';
+    ctx.beginPath();
+    ctx.moveTo(l - 2, top);
+    ctx.lineTo(l - 2, bot - rad);
+    ctx.quadraticCurveTo(l - 2, bot + 2, l + rad, bot + 2);
+    ctx.lineTo(r - rad, bot + 2);
+    ctx.quadraticCurveTo(r + 2, bot + 2, r + 2, bot - rad);
+    ctx.lineTo(r + 2, top);
+    ctx.stroke();
+  }
+
+  // the loss marker: two bumpers on the walls with a line between them.
+  // They light up and fill while a blob sits past them, and knock on a loss.
+  function drawBumpers() {
+    const { l, r } = JAR;
+    const y = DANGER_Y;
+    const d = S.danger;
+    const flash = d > 0 ? 0.5 + 0.5 * Math.sin(S.time * (10 + d * 14)) : 0;
+    let push = d * 5; // bumpers lean in as the meter fills
+    if (S.knock > 0) {
+      push = 10 * S.knock * Math.abs(Math.sin(S.knock * 26));
     }
+    const len = 26, th = 12;
+    const lineCol = S.knock > 0 ? '#ff2e2e' : d > 0 ? `rgba(255,46,46,${0.35 + flash * 0.5})` : '#1d1d1d';
+    // line between the bumpers
+    ctx.save();
+    if (d === 0 && S.knock === 0) ctx.setLineDash([3, 7]);
+    ctx.lineWidth = d > 0 || S.knock > 0 ? 2 : 1.5;
+    ctx.strokeStyle = lineCol;
+    ctx.beginPath(); ctx.moveTo(l + len + push, y); ctx.lineTo(r - len - push, y); ctx.stroke();
+    ctx.restore();
+    for (const side of [-1, 1]) {
+      const x0 = side < 0 ? l - 6 + push : r + 6 - len - push;
+      // body
+      ctx.fillStyle = S.knock > 0 ? '#ff2e2e' : '#1f1f1f';
+      roundRectPath(x0, y - th / 2, len, th, th / 2);
+      ctx.fill();
+      // meter fill, from the wall inwards
+      if (d > 0 && S.knock === 0) {
+        const w = Math.max(th, len * d);
+        const fx = side < 0 ? x0 : x0 + len - w;
+        ctx.fillStyle = `rgba(255,46,46,${0.75 + flash * 0.25})`;
+        roundRectPath(fx, y - th / 2, w, th, th / 2);
+        ctx.fill();
+      }
+      // cap dot on the inner end
+      ctx.fillStyle = d > 0 || S.knock > 0 ? '#ffffff' : '#3a3a3a';
+      const cx = side < 0 ? x0 + len - th / 2 : x0 + th / 2;
+      ctx.beginPath(); ctx.arc(cx, y, 2.2, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  function roundRectPath(x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y);
+    ctx.arc(x + w - r, y + r, r, -Math.PI / 2, 0);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.arc(x + w - r, y + h - r, r, 0, Math.PI / 2);
+    ctx.lineTo(x + r, y + h);
+    ctx.arc(x + r, y + h - r, r, Math.PI / 2, Math.PI);
+    ctx.lineTo(x, y + r);
+    ctx.arc(x + r, y + r, r, Math.PI, Math.PI * 1.5);
+    ctx.closePath();
   }
 
   function blobPath(b) {
@@ -761,22 +824,13 @@
     ctx.closePath();
   }
 
-  function fillBlob(k, cx, cy, R) {
-    const p = palFor(k);
-    const g = ctx.createLinearGradient(0, cy - R, 0, cy + R);
-    g.addColorStop(0, p.light); g.addColorStop(0.55, p.base); g.addColorStop(1, p.dark);
-    ctx.fillStyle = g;
-    ctx.fill();
-    ctx.lineWidth = 2; ctx.strokeStyle = p.rim; ctx.stroke();
-  }
-
   function drawFace(b, cx, cy, R, squint, look) {
-    const eyeY = cy - R * 0.36;
-    const ex = R * 0.26, er = Math.max(2, R * 0.09);
+    const eyeY = cy - R * 0.4;
+    const ex = R * 0.22, er = Math.max(1.8, R * 0.075);
     const blinking = (S.time + b.blink) % 4.2 < 0.12;
-    const lx = Math.cos(look) * er * 0.35, ly = Math.sin(look) * er * 0.35;
-    ctx.fillStyle = '#12141c'; ctx.strokeStyle = '#12141c';
-    ctx.lineWidth = Math.max(1.6, er * 0.55); ctx.lineCap = 'round';
+    const lx = Math.cos(look) * er * 0.4, ly = Math.sin(look) * er * 0.4;
+    ctx.fillStyle = '#060606'; ctx.strokeStyle = '#060606';
+    ctx.lineWidth = Math.max(1.6, er * 0.6); ctx.lineCap = 'round';
     for (const sx of [-1, 1]) {
       const x = cx + sx * ex;
       ctx.beginPath();
@@ -786,27 +840,25 @@
       } else if (blinking) {
         ctx.moveTo(x - er, eyeY); ctx.lineTo(x + er, eyeY); ctx.stroke();
       } else {
-        ctx.ellipse(x + lx, eyeY + ly, er, er * 1.25, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.arc(x + lx, eyeY + ly, er, 0, Math.PI * 2); ctx.fill();
       }
     }
   }
 
   function drawNumber(k, cx, cy, R) {
     const txt = String(2 ** k);
-    const fs = R * (txt.length <= 2 ? 0.8 : txt.length === 3 ? 0.64 : 0.5);
-    ctx.font = `900 ${fs}px "Trebuchet MS", "Segoe UI", Roboto, sans-serif`;
+    const fs = R * (txt.length === 1 ? 0.95 : txt.length === 2 ? 0.74 : txt.length === 3 ? 0.56 : 0.43);
+    ctx.font = `800 ${fs}px ${FONT}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const ty = facesOn ? cy + R * 0.18 : cy + fs * 0.04;
-    ctx.fillStyle = palFor(k).rim;
-    ctx.globalAlpha = 0.9;
-    ctx.fillText(txt, cx, ty + fs * 0.05);
-    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#060606';
+    ctx.fillText(txt, cx, (facesOn ? cy + R * 0.16 : cy) + fs * 0.06);
   }
 
   function drawBlob(b) {
     blobPath(b);
     const R = b.r * b.scale;
-    fillBlob(b.k, b.cx, b.cy, R);
+    ctx.fillStyle = colorFor(b.k);
+    ctx.fill();
     if (facesOn) {
       const [vx, vy] = b.velocity();
       const fast = Math.hypot(vx, vy) > 60;
@@ -815,14 +867,14 @@
     drawNumber(b.k, b.cx, b.cy, R);
   }
 
-  function drawPreviewBlob(k, x, y, sc, alpha) {
-    const R = radiusFor(k) * sc;
+  function drawDisc(k, x, y, R, sx = 1, sy = 1, alpha = 1) {
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2);
-    fillBlob(k, x, y, R);
-    if (facesOn) drawFace({ blink: 0.5 }, x, y, R, false, Math.PI / 2);
-    drawNumber(k, x, y, R);
+    ctx.translate(x, y); ctx.scale(sx, sy);
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2);
+    ctx.fillStyle = colorFor(k); ctx.fill();
+    if (facesOn) drawFace({ blink: 0.5 }, 0, 0, R, false, Math.PI / 2);
+    drawNumber(k, 0, 0, R);
     ctx.restore();
   }
 
@@ -832,55 +884,78 @@
     const x = Math.min(Math.max(S.aimX, JAR.l + r + 1), JAR.r - r - 1);
     if (S.dropsLeft > 0) {
       ctx.save();
-      ctx.setLineDash([2, 10]); ctx.lineCap = 'round';
-      ctx.lineWidth = 3; ctx.strokeStyle = S.holding ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.1)';
-      ctx.beginPath(); ctx.moveTo(x, LAUNCH_Y + r + 4); ctx.lineTo(x, JAR.bot - 4); ctx.stroke();
+      ctx.lineWidth = 1.5; ctx.setLineDash([1, 9]); ctx.lineCap = 'round';
+      ctx.strokeStyle = S.holding ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.13)';
+      ctx.beginPath(); ctx.moveTo(x, LAUNCH_Y + r + 6); ctx.lineTo(x, JAR.bot - 6); ctx.stroke();
       ctx.restore();
       const ready = S.readyT <= 0;
       const t = ready ? 1 : Math.max(0, 1 - S.readyT / 0.45);
-      const bob = Math.sin(S.time * 4) * 2;
-      drawPreviewBlob(S.curK, x, LAUNCH_Y + bob, 0.5 + 0.5 * easeOutBack(t), ready ? 1 : 0.55);
+      const s = 0.4 + 0.6 * easeOutBack(t);
+      // squash and stretch: tall while held, breathing while idle
+      const breathe = Math.sin(S.time * 3) * 0.025;
+      const sx = S.holding ? 0.92 : 1 + breathe, sy = S.holding ? 1.09 : 1 - breathe;
+      drawDisc(S.curK, x, LAUNCH_Y, r * s, sx, sy, ready ? 1 : 0.5);
     }
-    // next preview
-    const nx = W - 34, ny = LAUNCH_Y - 4;
-    ctx.fillStyle = '#1b1f2d';
-    ctx.beginPath(); ctx.arc(nx, ny, 25, 0, Math.PI * 2); ctx.fill();
-    ctx.lineWidth = 2; ctx.strokeStyle = '#2b3044'; ctx.stroke();
-    ctx.fillStyle = '#6f7690'; ctx.font = '800 10px "Trebuchet MS", sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText('NEXT', nx, ny - 32);
-    drawPreviewBlob(S.nextK, nx, ny, Math.min(1, 19 / radiusFor(S.nextK)), 1);
-    // daily modifier tag
+    // next
+    const nx = W - 30, ny = LAUNCH_Y;
+    ctx.fillStyle = '#5a5a5a'; ctx.font = `600 8px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText('NEXT', nx, ny - 22);
+    drawDisc(S.nextK, nx, ny, Math.min(14, radiusFor(S.nextK) * 0.6));
     if (S.mode === 'daily') {
-      ctx.fillStyle = '#6f7690'; ctx.font = '800 11px "Trebuchet MS", sans-serif'; ctx.textAlign = 'left';
-      ctx.fillText('DAILY · ' + S.daily.name.toUpperCase(), JAR.l, LAUNCH_Y - 36);
+      ctx.fillStyle = '#5a5a5a'; ctx.font = `600 8px ${FONT}`; ctx.textAlign = 'left';
+      ctx.fillText(('daily · ' + S.daily.name).toUpperCase(), JAR.l, ny - 22);
     }
+  }
+
+  function drawHint() {
+    if (!S.hint || S.state !== 'play' || S.blobs.length) return;
+    const cy = (DANGER_Y + JAR.bot) / 2;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const lines = [['drag', 'to aim'], ['release', 'to drop'], ['flick down', 'to slam']];
+    lines.forEach(([a, b], i) => {
+      const y = cy - 40 + i * 40;
+      ctx.font = `700 17px ${FONT}`; ctx.fillStyle = '#e8e8e8'; ctx.fillText(a, W / 2, y - 7);
+      ctx.font = `400 10px ${FONT}`; ctx.fillStyle = '#5a5a5a'; ctx.fillText(b, W / 2, y + 11);
+    });
   }
 
   function easeOutBack(t) { const c = 1.7; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); }
 
   function drawFx(dt) {
+    for (const g of S.rings) {
+      g.t += dt;
+      const p = Math.min(1, g.t / g.life), e = 1 - Math.pow(1 - p, 3);
+      ctx.globalAlpha = 1 - p;
+      ctx.lineWidth = g.w * (1 - p * 0.7); ctx.strokeStyle = g.c;
+      ctx.beginPath(); ctx.arc(g.x, g.y, g.r0 + (g.r1 - g.r0) * e, 0, Math.PI * 2); ctx.stroke();
+    }
+    S.rings = S.rings.filter(g => g.t < g.life);
     for (const p of S.particles) {
-      p.t += dt; p.vy += 900 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+      p.t += dt; p.vx *= 0.92; p.vy *= 0.92; p.x += p.vx * dt; p.y += p.vy * dt;
       const a = Math.max(0, 1 - p.t / p.life);
       ctx.globalAlpha = a; ctx.fillStyle = p.c;
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (0.5 + a * 0.5), 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r * a, 0, Math.PI * 2); ctx.fill();
     }
     ctx.globalAlpha = 1;
     S.particles = S.particles.filter(p => p.t < p.life);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const p of S.popups) {
       p.t += dt;
-      const a = Math.max(0, 1 - p.t / 0.9);
+      const a = Math.max(0, 1 - Math.max(0, p.t - 0.35) / 0.5);
+      const rise = 1 - Math.pow(1 - Math.min(1, p.t / 0.5), 3);
+      const y = p.y - rise * 34;
       ctx.globalAlpha = a;
-      const fs = 15 + p.k * 1.4;
-      ctx.font = `900 ${fs}px "Trebuchet MS", sans-serif`;
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.lineWidth = 4; ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(12,13,19,0.85)';
-      ctx.strokeText(p.text, p.x, p.y - p.t * 50);
-      ctx.fillStyle = palFor(p.k).light;
-      ctx.fillText(p.text, p.x, p.y - p.t * 50);
+      ctx.font = `700 ${12 + p.k * 0.8}px ${FONT}`;
+      ctx.fillStyle = '#f2f2f2';
+      ctx.fillText(p.text, p.x, y);
+      if (p.chain > 1) {
+        ctx.font = `800 ${16 + p.chain * 3}px ${FONT}`;
+        ctx.fillStyle = colorFor(p.k);
+        ctx.fillText('×' + p.chain, p.x, y - 22 - p.chain);
+      }
     }
     ctx.globalAlpha = 1;
-    S.popups = S.popups.filter(p => p.t < 0.9);
+    S.popups = S.popups.filter(p => p.t < 0.85);
   }
 
   function render(dt) {
@@ -889,11 +964,14 @@
       sx = (Math.random() - 0.5) * S.shake; sy = (Math.random() - 0.5) * S.shake;
       S.shake = Math.max(0, S.shake - dt * 30);
     }
+    if (S.knock > 0) S.knock = Math.max(0, S.knock - dt * 0.9);
     ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * (offX + sx * scale), dpr * (offY + sy * scale));
     drawBackground();
     drawJar();
     for (const b of S.blobs) drawBlob(b);
+    drawBumpers();
     drawLauncher();
+    drawHint();
     drawFx(dt);
   }
 
@@ -903,13 +981,22 @@
     let dt = (now - last) / 1000; last = now;
     if (dt > 0.1) dt = 0.1;
     S.time += dt;
-    if (S.state === 'play') {
+    if (S.state === 'play' || attract()) {
       acc += dt;
       let steps = 0;
       while (acc >= DT && steps < 3) {
+        if (attract()) {
+          S.spawnT -= DT;
+          if (S.spawnT <= 0) {
+            const k = 1 + Math.floor(Math.random() * 4), r = radiusFor(k);
+            const b = new Blob(JAR.l + r + Math.random() * (JAR.r - JAR.l - 2 * r), LAUNCH_Y - 40, k, 0, 300 + Math.random() * 700);
+            S.blobs.push(b);
+            S.spawnT = 0.5 + Math.random() * 0.6;
+          }
+        }
         step(); acc -= DT; steps++;
         if (S.readyT > 0) S.readyT -= DT;
-        if (S.state !== 'play') break;
+        if (S.state !== 'play' && !attract()) break;
       }
       if (steps === 3) acc = 0;
     } else {
@@ -956,7 +1043,7 @@
       if (t - b.t < 80) { vx = (b.x - a.x) / dt; vy = (b.y - a.y) / dt; }
     }
     // flick down = fast launch; gentle release = soft drop
-    let flick = vy > 250;
+    const flick = vy > 250;
     let lvy = flick ? Math.min(2600, vy * 1.1) : 40;
     let lvx = flick ? Math.max(-600, Math.min(600, vx * 0.35)) : 0;
     if (S.daily && S.daily.noFlick) { lvy = 40; lvx = 0; }
@@ -968,27 +1055,35 @@
 
   // ---------------------------------------------------------------- UI wiring
   const $ = (id) => document.getElementById(id);
-  const overlays = ['menu', 'pause', 'over', 'dailyCard', 'won'];
-  function show(id) { for (const o of overlays) $(o).classList.toggle('show', o === id); }
-  function updateHud() {
+  const screens = ['menu', 'how', 'pause', 'over', 'dailyCard', 'won'];
+  function show(id) {
+    for (const o of screens) $(o).classList.toggle('show', o === id);
+  }
+  function setState() { document.body.dataset.state = S.state; }
+  let shownScore = 0;
+  function updateHud(bump) {
     $('score').textContent = S.score;
+    if (bump && S.score !== shownScore) {
+      const el = $('score'); el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+    }
+    shownScore = S.score;
     if (S.mode === 'daily' && S.daily) {
       const p = dailyProgress();
       $('hud2Label').textContent = p.label;
       $('hud2').textContent = p.value;
     } else {
-      $('hud2Label').textContent = 'BEST';
+      $('hud2Label').textContent = 'best';
       $('hud2').textContent = Math.max(S.best, S.score);
     }
     $('menuBest').textContent = S.best;
-    $('btnSound').textContent = 'Sound: ' + (soundOn ? 'On' : 'Off');
-    $('btnFaces').textContent = 'Blob faces: ' + (facesOn ? 'On' : 'Off');
+    $('btnSound').querySelector('em').textContent = soundOn ? 'on' : 'off';
+    $('btnFaces').querySelector('em').textContent = facesOn ? 'on' : 'off';
   }
   function refreshMenu() {
     $('btnContinue').classList.toggle('hidden', !store.get('gloopy.save', ''));
     const c = todaysChallenge();
     const done = doneDays().includes(c.key);
-    $('menuDaily').textContent = done ? `✓ ${c.name} — done!` : c.name;
+    $('menuDaily').textContent = done ? c.name.toLowerCase() + ' · done' : c.name.toLowerCase();
     $('menuStreak').textContent = streak();
     updateHud();
   }
@@ -996,35 +1091,47 @@
     const c = todaysChallenge();
     const done = doneDays().includes(c.key);
     const d = new Date();
-    $('dcDate').textContent = d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
-    $('dcName').textContent = c.name;
+    $('dcDate').textContent = 'daily · ' + d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }).toLowerCase();
+    $('dcName').textContent = c.name.toLowerCase();
     $('dcText').textContent = c.text;
     $('dcStreak').textContent = streak();
     $('dcDone').classList.toggle('hidden', !done);
-    $('btnDailyStart').textContent = done ? 'Play again' : 'Start';
-    S.state = 'menu';
+    $('btnDailyStartLbl').textContent = done ? 'play again' : 'start';
     show('dailyCard');
   }
-  function toMenu() { saveGame(); S.state = 'menu'; S.blobs = []; jarWidth = 1; layout(); refreshMenu(); show('menu'); }
+  function toMenu() {
+    saveGame();
+    S.state = 'menu'; S.mode = 'classic'; S.daily = null;
+    S.blobs = []; S.particles = []; S.rings = []; S.popups = [];
+    S.danger = 0; S.knock = 0; S.spawnT = 0;
+    jarWidth = 1; layout();
+    setState();
+    refreshMenu();
+    show('menu');
+  }
+  function go(fn) { return () => { audio(); fn(); }; }
 
-  $('btnPlay').onclick = () => { audio(); newGame(); show(null); };
-  $('btnContinue').onclick = () => { audio(); if (loadGame()) show(null); else refreshMenu(); };
-  $('btnDaily').onclick = () => { audio(); openDailyCard(); };
-  $('btnDailyStart').onclick = () => { audio(); newDaily(); show(null); };
-  $('btnDailyBack').onclick = () => { refreshMenu(); show('menu'); };
+  $('btnPlay').onclick = go(() => { newGame(); show(null); });
+  $('btnContinue').onclick = go(() => { if (loadGame()) show(null); else refreshMenu(); });
+  $('btnDaily').onclick = go(openDailyCard);
+  $('btnHow').onclick = go(() => show('how'));
+  $('btnHowBack').onclick = go(() => show('menu'));
+  $('btnDailyStart').onclick = go(() => { newDaily(); show(null); });
+  $('btnDailyBack').onclick = go(() => { refreshMenu(); show('menu'); });
   $('btnPause').onclick = () => { if (S.state === 'play') pause(); };
-  $('btnResume').onclick = () => { S.state = 'play'; last = performance.now(); show(null); };
+  $('btnResume').onclick = () => { S.state = 'play'; setState(); last = performance.now(); show(null); };
   $('btnRestart').onclick = () => { if (S.mode === 'daily') newDaily(); else newGame(); show(null); };
   $('btnSound').onclick = () => { soundOn = !soundOn; store.set('gloopy.sound', soundOn ? '1' : '0'); updateHud(); };
   $('btnFaces').onclick = () => { facesOn = !facesOn; store.set('gloopy.faces', facesOn ? '1' : '0'); updateHud(); };
   $('btnHome').onclick = toMenu;
-  $('btnAgain').onclick = () => { if (S.mode === 'daily') newDaily(); else newGame(); show(null); };
+  $('btnAgain').onclick = go(() => { if (S.mode === 'daily') newDaily(); else newGame(); show(null); });
   $('btnOverHome').onclick = toMenu;
   $('btnWonHome').onclick = toMenu;
 
   function pause() {
     if (S.state !== 'play') return;
     S.state = 'paused'; S.holding = false; pointerId = null;
+    setState();
     saveGame();
     $('pauseGoal').classList.toggle('hidden', S.mode !== 'daily');
     if (S.daily) $('pauseGoal').textContent = S.daily.text;
@@ -1037,15 +1144,18 @@
     if (S.state === 'paused') { $('btnResume').onclick(); return true; }
     if (S.state === 'over' || S.state === 'won') { toMenu(); return true; }
     if ($('dailyCard').classList.contains('show')) { $('btnDailyBack').onclick(); return true; }
+    if ($('how').classList.contains('show')) { $('btnHowBack').onclick(); return true; }
     return false; // on the main menu: let the app close
   };
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 
   window.addEventListener('resize', layout);
   layout();
+  setState();
   refreshMenu();
   show('menu');
   requestAnimationFrame(frame);
+  if (document.fonts && document.fonts.load) document.fonts.load(`800 20px ${FONT}`);
 
   // test hooks
   window.__gloopy = { step, S, PHYS, Blob, radiusFor, newGame, newDaily, launch, todaysChallenge, JAR: () => JAR, layout, streak };
