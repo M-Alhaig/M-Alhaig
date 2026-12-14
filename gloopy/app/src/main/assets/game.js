@@ -96,7 +96,7 @@
   let scale = 1, offX = 0, offY = 0, dpr = 1;
   const JAR = { l: 16, r: W - 16, top: 0, bot: 0, rad: 22 };
   let jarWidth = 1;        // 1 = full width; daily "narrow jar" shrinks it
-  let LAUNCH_Y = 122, DANGER_Y = 168;
+  let LAUNCH_Y = 122, DANGER_Y = 168, CEIL_Y = 60;
 
   function layout() {
     const sw = window.innerWidth, sh = window.innerHeight;
@@ -110,8 +110,9 @@
     offX = (sw - W * scale) / 2;
     offY = (sh - H * scale) / 2;
     const hudWorld = 92 / scale;
-    LAUNCH_Y = Math.max(118, hudWorld + 44);
-    DANGER_Y = LAUNCH_Y + 48;
+    LAUNCH_Y = Math.max(140, hudWorld + 62);   // the shelf row
+    CEIL_Y = LAUNCH_Y - 58;
+    DANGER_Y = LAUNCH_Y + 70;
     JAR.top = DANGER_Y - 26;
     JAR.bot = H - 22;
     const half = (W / 2 - 16) * jarWidth;
@@ -153,11 +154,11 @@
   const SUB = 8;
   const DT = 1 / 60;
   const H_SUB = DT / SUB;
-  const DAMP = 0.9995;
+  const DAMP = 0.9997;
   const PHYS = {
-    shape: 0.006,   // pull back to round (low = very squishy)
-    pressure: 0.9,  // keep area / volume
-    membrane: 0.5,  // keep the skin evenly stretched
+    shape: 0.0045,  // pull back to round (low = very squishy)
+    pressure: 0.75, // keep area / volume (slightly springy = wobbly water)
+    membrane: 0.32, // keep the skin evenly stretched (soft = jiggly)
   };
 
   let nextId = 1;
@@ -191,6 +192,9 @@
       this.dead = false;
       this.blink = Math.random() * 4 + 1;
       this.landed = false;
+      this.mode = 'jar';  // 'jar' (falls) or 'shelf' (floats on the top row)
+      this.slot = -1;
+      this.free = 0;      // seconds a shelf blob flies freely after a mixing shot
     }
     centroid() {
       let sx = 0, sy = 0; const n = this.n;
@@ -270,9 +274,10 @@
 
   // ---------------------------------------------------------------- physics
   function integrate(b) {
-    const n = b.n, g = GRAVITY * H_SUB * H_SUB;
+    const shelf = b.mode === 'shelf';
+    const n = b.n, g = shelf ? 0 : GRAVITY * H_SUB * H_SUB, damp = shelf ? 0.9985 : DAMP;
     for (let i = 0; i < n; i++) {
-      const vx = (b.x[i] - b.ox[i]) * DAMP, vy = (b.y[i] - b.oy[i]) * DAMP;
+      const vx = (b.x[i] - b.ox[i]) * damp, vy = (b.y[i] - b.oy[i]) * damp;
       b.ox[i] = b.x[i]; b.oy[i] = b.y[i];
       b.x[i] += vx; b.y[i] += vy + g;
     }
@@ -281,7 +286,9 @@
   function walls(b) {
     const n = b.n, L = JAR.l, R = JAR.r, B = JAR.bot, fr = 0.3;
     let hit = 0;
+    const C = b.mode === 'shelf' ? CEIL_Y : -1e9;
     for (let i = 0; i < n; i++) {
+      if (b.y[i] < C) { b.y[i] = C; if (b.oy[i] < C) b.oy[i] = C + (C - b.oy[i]) * 0.4; }
       if (b.x[i] < L) {
         b.x[i] = L; b.oy[i] = b.y[i] - (b.y[i] - b.oy[i]) * (1 - fr);
         if (b.ox[i] < L) b.ox[i] = L;
@@ -335,9 +342,9 @@
       const f0 = (1 - bt) * lam * wB, f1 = bt * lam * wB;
       B.x[bj] -= dx * f0; B.y[bj] -= dy * f0;
       B.x[j2] -= dx * f1; B.y[j2] -= dy * f1;
-      // gooey friction: blobs stick a little to each other
+      // slime: contacts are sticky, sliding is slow
       const vx = A.x[i] - A.ox[i], vy = A.y[i] - A.oy[i];
-      A.ox[i] += vx * 0.06; A.oy[i] += vy * 0.06;
+      A.ox[i] += vx * 0.11; A.oy[i] += vy * 0.11;
     }
     return contact;
   }
@@ -364,22 +371,22 @@
     {
       id: 'score', name: 'Point rush',
       make: (r) => { const drops = pick(r, [30, 40, 50]); return { drops, score: Math.round(drops * pick(r, [20, 24, 28]) / 10) * 10 }; },
-      desc: (c) => `Score ${c.score} points in ${c.drops} drops.`,
+      desc: (c) => `Score ${c.score} points in ${c.drops} shots.`,
     },
     {
       id: 'chain', name: 'Chain reaction',
       make: (r) => ({ chain: pick(r, [3, 3, 3, 4]) }),
-      desc: (c) => `Set off ${c.chain} merges from a single drop.`,
+      desc: (c) => `Set off ${c.chain} merges from a single shot.`,
     },
     {
       id: 'gentle', name: 'Soft touch',
       make: (r) => ({ target: pick(r, [7, 8]), noFlick: true }),
-      desc: (c) => `Make a ${2 ** c.target} blob. Flicks are switched off — every drop is gentle.`,
+      desc: (c) => `Make a ${2 ** c.target} blob. Power is locked to 1, so every shot is gentle.`,
     },
     {
       id: 'slam', name: 'Slam jam',
       make: (r) => ({ target: pick(r, [7, 8]), allSlam: true }),
-      desc: (c) => `Make a ${2 ** c.target} blob. Every drop is a full-power slam!`,
+      desc: (c) => `Make a ${2 ** c.target} blob. Every shot fires at full power.`,
     },
     {
       id: 'narrow', name: 'Tight squeeze',
@@ -389,7 +396,7 @@
     {
       id: 'bigdrops', name: 'Heavy load',
       make: (r) => ({ target: pick(r, [8, 9]), minK: 2 }),
-      desc: (c) => `Make a ${2 ** c.target} blob. No 2s today — drops start at 4.`,
+      desc: (c) => `Make a ${2 ** c.target} blob. No 2s today: blobs start at 4.`,
     },
   ];
   function pick(r, arr) { return arr[Math.floor(r() * arr.length) % arr.length]; }
@@ -429,19 +436,21 @@
   // ---------------------------------------------------------------- game state
   const FONT = '"Unb", "Arial Black", sans-serif';
   const LOSS_TIME = 3;     // seconds a blob may sit past the bumpers
+  const SLOTS = 3;
+  const POWER_LEN = [34, 72, 110, 148];      // arrow stretch needed for power 1..4 (world units)
+  const POWER_SPEED = [420, 900, 1500, 2300];
   const S = {
     state: 'menu',     // menu | play | paused | over | won
     mode: 'classic',   // classic | daily
     daily: null,
     rng: Math.random,
     blobs: [],
+    shelf: [null, null, null],
+    slotT: [0, 0, 0],
     score: 0,
     best: parseInt(store.get('gloopy.best', '0'), 10) || 0,
     maxK: 1,
-    curK: 1, nextK: 1,
-    aimX: W / 2,
-    readyT: 0,
-    holding: false,
+    aim: null,         // { blob, sx, sy, dx, dy, level }
     particles: [],
     rings: [],
     popups: [],
@@ -452,13 +461,14 @@
     chain: 0,
     bestChain: 0,
     dropsLeft: Infinity,
-    quietT: 0,         // time since last launch or merge
+    quietT: 0,
     squishT: 0,
-    spawnT: 0,         // menu background spawner
-    knock: 0,          // bumper knock animation after a loss
-    hint: store.get('gloopy.hinted', '') !== '1',
+    spawnT: 0,
+    knock: 0,
+    hint: store.get('gloopy.hinted2', '') !== '1',
   };
   const attract = () => S.state === 'menu';
+  const slotX = (i) => JAR.l + (JAR.r - JAR.l) * (i + 0.5) / SLOTS;
 
   function rollK() {
     const r = S.rng();
@@ -473,11 +483,28 @@
     return k + minK - 1;
   }
 
+  function setVel(b, vx, vy) {
+    for (let i = 0; i < b.n; i++) { b.ox[i] = b.x[i] - vx * H_SUB; b.oy[i] = b.y[i] - vy * H_SUB; }
+  }
+
+  function putOnShelf(i, k, grow = true) {
+    const b = new Blob(slotX(i), LAUNCH_Y, k, 0, 0, grow ? 0.35 : 1);
+    b.mode = 'shelf'; b.slot = i; b.landed = true;
+    S.shelf[i] = b;
+    S.blobs.push(b);
+    return b;
+  }
+
+  function fillShelf() {
+    for (let i = 0; i < SLOTS; i++) if (!S.shelf[i]) putOnShelf(i, rollK());
+  }
+
   function resetBoard() {
     S.blobs = []; S.particles = []; S.popups = []; S.rings = [];
+    S.shelf = [null, null, null]; S.slotT = [0, 0, 0];
     S.score = 0; S.maxK = 1; S.danger = 0; S.knock = 0;
     S.chain = 0; S.bestChain = 0; S.quietT = 0;
-    S.aimX = W / 2; S.readyT = 0.2; S.holding = false;
+    S.aim = null;
   }
 
   function startPlay() {
@@ -490,7 +517,7 @@
     S.mode = 'classic'; S.daily = null; S.rng = Math.random; S.dropsLeft = Infinity;
     jarWidth = 1; layout();
     resetBoard();
-    S.curK = rollK(); S.nextK = rollK();
+    fillShelf();
     store.set('gloopy.save', '');
     startPlay();
   }
@@ -502,7 +529,7 @@
     jarWidth = c.width || 1; layout();
     resetBoard();
     S.maxK = c.minK || 1;
-    S.curK = rollK(); S.nextK = rollK();
+    fillShelf();
     startPlay();
   }
 
@@ -510,8 +537,9 @@
     if (S.mode !== 'classic') return;
     if (S.state !== 'play' && S.state !== 'paused') return;
     const data = {
-      v: 1, score: S.score, maxK: S.maxK, curK: S.curK, nextK: S.nextK,
-      blobs: S.blobs.filter(b => !b.dead).map(b => [Math.round(b.cx * 10) / 10, Math.round(b.cy * 10) / 10, b.k]),
+      v: 2, score: S.score, maxK: S.maxK,
+      shelf: S.shelf.map(b => (b && !b.dead ? b.k : 0)),
+      blobs: S.blobs.filter(b => !b.dead && b.mode === 'jar').map(b => [Math.round(b.cx * 10) / 10, Math.round(b.cy * 10) / 10, b.k]),
     };
     store.set('gloopy.save', JSON.stringify(data));
   }
@@ -521,34 +549,43 @@
       const raw = store.get('gloopy.save', '');
       if (!raw) return false;
       const d = JSON.parse(raw);
-      if (!d || d.v !== 1) return false;
+      if (!d || d.v !== 2) return false;
       S.mode = 'classic'; S.daily = null; S.rng = Math.random; S.dropsLeft = Infinity;
       jarWidth = 1; layout();
       resetBoard();
       S.blobs = d.blobs.map(([x, y, k]) => {
         const r = radiusFor(k);
-        const b = new Blob(Math.min(Math.max(x, JAR.l + r), JAR.r - r), Math.min(y, JAR.bot - r), k);
+        const b = new Blob(Math.min(Math.max(x, JAR.l + r), JAR.r - r), Math.max(DANGER_Y + r, Math.min(y, JAR.bot - r)), k);
         b.age = 5; b.landed = true; return b;
       });
-      S.score = d.score; S.maxK = d.maxK; S.curK = d.curK; S.nextK = d.nextK;
+      S.score = d.score; S.maxK = d.maxK;
+      d.shelf.forEach((k, i) => { if (k) putOnShelf(i, k, false); });
+      fillShelf();
       startPlay();
       return true;
     } catch (e) { return false; }
   }
 
-  function launch(vx, vy) {
-    if (S.dropsLeft <= 0) return;
-    const k = S.curK;
-    const r = radiusFor(k);
-    const x = Math.min(Math.max(S.aimX, JAR.l + r + 1), JAR.r - r - 1);
-    const b = new Blob(x, LAUNCH_Y, k, vx, vy);
-    S.blobs.push(b);
-    S.curK = S.nextK; S.nextK = rollK();
-    S.readyT = 0.45;
-    S.chain = 0; S.quietT = 0;
-    if (S.dropsLeft !== Infinity) S.dropsLeft--;
-    if (S.hint) { S.hint = false; store.set('gloopy.hinted', '1'); }
-    sfx.launch(Math.min(1, vy / 2000));
+  // fire a shelf blob. Downward shots go into the jar; sideways/upward shots stay
+  // on the shelf so they can mix with another shelf blob.
+  function shoot(b, dirX, dirY, level) {
+    if (S.daily && S.daily.noFlick) level = 1;
+    if (S.daily && S.daily.allSlam) level = 4;
+    const sp = POWER_SPEED[level - 1];
+    if (dirY > 0.3) {
+      if (S.dropsLeft <= 0) return;
+      S.shelf[b.slot] = null; S.slotT[b.slot] = 0.5;
+      b.mode = 'jar'; b.slot = -1; b.age = 0; b.landed = false; b.free = 0;
+      setVel(b, dirX * sp, dirY * sp);
+      S.chain = 0; S.quietT = 0;
+      if (S.dropsLeft !== Infinity) S.dropsLeft--;
+      if (S.hint) { S.hint = false; store.set('gloopy.hinted2', '1'); }
+    } else {
+      b.free = 0.75;
+      setVel(b, dirX * sp, dirY * sp);
+    }
+    sfx.launch(level / 4);
+    vibrate(8 + level * 4);
     updateHud();
   }
 
@@ -558,7 +595,7 @@
     const n = 6 + Math.min(10, k);
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + Math.random() * 0.4, sp = 160 + Math.random() * 200;
-      S.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.35 + Math.random() * 0.2, t: 0, r: 2.5 + Math.random() * 2.5, c: col });
+      S.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.4 + Math.random() * 0.25, t: 0, r: 2.5 + Math.random() * 3, c: col });
     }
   }
 
@@ -569,11 +606,23 @@
     const y = (A.cy * A.mass + B.cy * B.mass) / tot;
     const [avx, avy] = A.velocity(), [bvx, bvy] = B.velocity();
     const vx = (avx * A.mass + bvx * B.mass) / tot;
-    const vy = (avy * A.mass + bvy * B.mass) / tot - 120;
     const k = A.k + 1;
-    const nb = new Blob(x, y, k, vx, vy, 0.72);
-    nb.age = Math.max(A.age, B.age);
-    nb.landed = true;
+    let nb;
+    if (A.mode === 'shelf') {
+      // mixed on the shelf: the result stays up top, in the slot of the blob that was hit
+      const keep = A.free > 0 && !(B.free > 0) ? B : A;
+      const other = keep === A ? B : A;
+      S.shelf[other.slot] = null; S.slotT[other.slot] = 0.6;
+      nb = new Blob(x, y, k, vx * 0.3, 0, 0.72);
+      nb.mode = 'shelf'; nb.slot = keep.slot; nb.landed = true;
+      S.shelf[keep.slot] = nb;
+      if (S.aim && (S.aim.blob === A || S.aim.blob === B)) S.aim = null;
+    } else {
+      const vy = (avy * A.mass + bvy * B.mass) / tot - 120;
+      nb = new Blob(x, y, k, vx, vy, 0.72);
+      nb.age = Math.max(A.age, B.age);
+      nb.landed = true;
+    }
     S.blobs.push(nb);
     burst(x, y, k, nb.r);
     if (attract()) return;
@@ -588,16 +637,41 @@
     updateHud(true);
   }
 
+  // shelf blobs float home to their slot unless they are flying after a mixing shot
+  function anchor(b) {
+    if (b.free > 0) return;
+    b.centroid();
+    let tx = slotX(b.slot), ty = LAUNCH_Y;
+    const a = S.aim;
+    if (a && a.blob === b && a.level > 0) {
+      // slingshot: the blob pulls back against the stretched arrow
+      const len = Math.hypot(a.dx, a.dy) || 1;
+      tx -= a.dx / len * a.level * 4; ty -= a.dy / len * a.level * 4;
+    }
+    const dx = (tx - b.cx) * 0.012, dy = (ty - b.cy) * 0.012;
+    for (let i = 0; i < b.n; i++) {
+      b.x[i] += dx; b.y[i] += dy;
+      b.ox[i] += (b.x[i] - b.ox[i]) * 0.02; b.oy[i] += (b.y[i] - b.oy[i]) * 0.02;
+    }
+  }
+
   function step() {
     const blobs = S.blobs;
     for (const b of blobs) {
       if (b.scale < 1) b.scale = Math.min(1, b.scale + DT * 1.6);
       b.age += DT;
+      if (b.free > 0) b.free -= DT;
+    }
+    for (let i = 0; i < SLOTS; i++) {
+      if (!S.shelf[i] && S.state === 'play') {
+        S.slotT[i] -= DT;
+        if (S.slotT[i] <= 0) putOnShelf(i, rollK());
+      }
     }
     const mergeCand = [];
     let impact = 0;
     for (let s = 0; s < SUB; s++) {
-      for (const b of blobs) integrate(b);
+      for (const b of blobs) { integrate(b); if (b.mode === 'shelf') anchor(b); }
       for (const b of blobs) {
         b.membrane(PHYS.membrane);
         b.pressure(PHYS.pressure);
@@ -616,7 +690,7 @@
           if (c1 || c2) {
             if (s === SUB - 1) {
               A.centroid(); B.centroid(); separateCores(A, B);
-              if (A.k === B.k) mergeCand.push([A, B]);
+              if (A.k === B.k && A.mode === B.mode) mergeCand.push([A, B]);
             }
             if (!A.landed || !B.landed) {
               const [, va] = A.velocity(), [, vb] = B.velocity();
@@ -639,28 +713,30 @@
     for (let i = 0; i < blobs.length; i++) {
       for (let j = i + 1; j < blobs.length; j++) {
         const A = blobs[i], B = blobs[j];
-        if (A.k !== B.k) continue;
+        if (A.k !== B.k || A.mode !== B.mode) continue;
+        // shelf blobs only mix when one of them was shot at the other
+        if (A.mode === 'shelf' && !(A.free > 0 || B.free > 0)) continue;
         const d = Math.hypot(A.cx - B.cx, A.cy - B.cy);
         if (d < (A.r * A.scale + B.r * B.scale) + 1.5) mergeCand.push([A, B]);
       }
     }
     for (const [A, B] of mergeCand) {
       if (A.dead || B.dead) continue;
+      if (A.mode === 'shelf' && !(A.free > 0 || B.free > 0)) continue;
       merge(A, B);
     }
     if (mergeCand.length) S.blobs = S.blobs.filter(b => !b.dead);
     S.quietT += DT;
 
-    // loss check: a settled blob past the bumpers fills the bumper meter
+    // loss check (jar blobs only): a settled blob past the bumpers fills the bumper meter
     let worst = 0;
     for (const b of S.blobs) {
-      if (b.age < 1.3) { b.overT = 0; continue; }
+      if (b.mode !== 'jar' || b.age < 1.3) { b.overT = 0; continue; }
       if (b.minY < DANGER_Y) b.overT += DT;
       else b.overT = Math.max(0, b.overT - DT * 2);
       if (b.overT > worst) worst = b.overT;
     }
     if (attract()) {
-      // menu background: when the jar gets full, pop everything and start over
       if (worst > 0.2) {
         for (const b of S.blobs) burst(b.cx, b.cy, b.k, b.r);
         S.blobs = [];
@@ -678,7 +754,7 @@
 
   function dailyProgress() {
     const c = S.daily; if (!c) return null;
-    if (c.type === 'score') return { label: `goal ${c.score} · drops left`, value: String(S.dropsLeft), done: S.score >= c.score };
+    if (c.type === 'score') return { label: `goal ${c.score} · shots left`, value: String(S.dropsLeft), done: S.score >= c.score };
     if (c.type === 'chain') return { label: 'best chain', value: `${S.bestChain} / ${c.chain}`, done: S.bestChain >= c.chain };
     return { label: 'goal', value: `${2 ** S.maxK} / ${2 ** c.target}`, done: S.maxK >= c.target };
   }
@@ -686,11 +762,11 @@
   function checkDaily() {
     const p = dailyProgress();
     if (p.done) { winDaily(); return; }
-    // out of drops: wait for the jar to settle, then it's over
-    if (S.dropsLeft <= 0 && S.quietT > 2.5) failDaily('out of drops');
+    if (S.dropsLeft <= 0 && S.quietT > 2.5) failDaily('out of shots');
   }
 
   function endScreen(id, delay) {
+    S.aim = null;
     setState();
     setTimeout(() => { if (S.state === 'over' || S.state === 'won') show(id); }, delay);
   }
@@ -699,9 +775,7 @@
     S.state = 'won';
     markDone(S.daily.key);
     sfx.win(); vibrate(60);
-    const n = streak();
-    $('wonStreak').textContent = n;
-    $('wonUnit').textContent = n === 1 ? 'day streak' : 'day streak';
+    $('wonStreak').textContent = streak();
     $('wonText').textContent = S.daily.text;
     endScreen('won', 700);
   }
@@ -744,7 +818,6 @@
   function drawJar() {
     const { l, r, top, bot } = JAR;
     const rad = 26;
-    // U-shaped jar: two walls and a rounded floor, nothing else
     ctx.lineWidth = 2.5; ctx.lineCap = 'round'; ctx.strokeStyle = '#262626';
     ctx.beginPath();
     ctx.moveTo(l - 2, top);
@@ -756,20 +829,15 @@
     ctx.stroke();
   }
 
-  // the loss marker: two bumpers on the walls with a line between them.
-  // They light up and fill while a blob sits past them, and knock on a loss.
   function drawBumpers() {
     const { l, r } = JAR;
     const y = DANGER_Y;
     const d = S.danger;
     const flash = d > 0 ? 0.5 + 0.5 * Math.sin(S.time * (10 + d * 14)) : 0;
-    let push = d * 5; // bumpers lean in as the meter fills
-    if (S.knock > 0) {
-      push = 10 * S.knock * Math.abs(Math.sin(S.knock * 26));
-    }
+    let push = d * 5;
+    if (S.knock > 0) push = 10 * S.knock * Math.abs(Math.sin(S.knock * 26));
     const len = 26, th = 12;
     const lineCol = S.knock > 0 ? '#ff2e2e' : d > 0 ? `rgba(255,46,46,${0.35 + flash * 0.5})` : '#1d1d1d';
-    // line between the bumpers
     ctx.save();
     if (d === 0 && S.knock === 0) ctx.setLineDash([3, 7]);
     ctx.lineWidth = d > 0 || S.knock > 0 ? 2 : 1.5;
@@ -778,11 +846,9 @@
     ctx.restore();
     for (const side of [-1, 1]) {
       const x0 = side < 0 ? l - 6 + push : r + 6 - len - push;
-      // body
       ctx.fillStyle = S.knock > 0 ? '#ff2e2e' : '#1f1f1f';
       roundRectPath(x0, y - th / 2, len, th, th / 2);
       ctx.fill();
-      // meter fill, from the wall inwards
       if (d > 0 && S.knock === 0) {
         const w = Math.max(th, len * d);
         const fx = side < 0 ? x0 : x0 + len - w;
@@ -790,7 +856,6 @@
         roundRectPath(fx, y - th / 2, w, th, th / 2);
         ctx.fill();
       }
-      // cap dot on the inner end
       ctx.fillStyle = d > 0 || S.knock > 0 ? '#ffffff' : '#3a3a3a';
       const cx = side < 0 ? x0 + len - th / 2 : x0 + th / 2;
       ctx.beginPath(); ctx.arc(cx, y, 2.2, 0, Math.PI * 2); ctx.fill();
@@ -811,15 +876,18 @@
     ctx.closePath();
   }
 
-  function blobPath(b) {
-    const n = b.n, x = b.x, y = b.y;
+  // smooth closed outline through the blob's points, optionally shrunk/offset
+  function blobPath(b, s = 1, ox = 0, oy = 0) {
+    const n = b.n, cx = b.cx, cy = b.cy;
+    const X = (i) => cx + (b.x[i] - cx) * s + ox, Y = (i) => cy + (b.y[i] - cy) * s + oy;
     ctx.beginPath();
-    let mx = (x[n - 1] + x[0]) / 2, my = (y[n - 1] + y[0]) / 2;
+    let mx = (X(n - 1) + X(0)) / 2, my = (Y(n - 1) + Y(0)) / 2;
     ctx.moveTo(mx, my);
     for (let i = 0; i < n; i++) {
       const i2 = i + 1 === n ? 0 : i + 1;
-      mx = (x[i] + x[i2]) / 2; my = (y[i] + y[i2]) / 2;
-      ctx.quadraticCurveTo(x[i], y[i], mx, my);
+      const xi = X(i), yi = Y(i);
+      mx = (xi + X(i2)) / 2; my = (yi + Y(i2)) / 2;
+      ctx.quadraticCurveTo(xi, yi, mx, my);
     }
     ctx.closePath();
   }
@@ -847,18 +915,44 @@
 
   function drawNumber(k, cx, cy, R) {
     const txt = String(2 ** k);
-    const fs = R * (txt.length === 1 ? 0.95 : txt.length === 2 ? 0.74 : txt.length === 3 ? 0.56 : 0.43);
+    const fs = R * (txt.length === 1 ? 0.92 : txt.length === 2 ? 0.72 : txt.length === 3 ? 0.55 : 0.42);
     ctx.font = `800 ${fs}px ${FONT}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#060606';
-    ctx.fillText(txt, cx, (facesOn ? cy + R * 0.16 : cy) + fs * 0.06);
+    const y = (facesOn ? cy + R * 0.16 : cy) + fs * 0.06;
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.fillText(txt, cx, y + fs * 0.05);
+    ctx.fillStyle = palFor(k).rim;
+    ctx.fillText(txt, cx, y);
+  }
+
+  // watery jelly: translucent body, darker rim, wet sheen and highlights that
+  // follow the squished outline
+  function drawJelly(b, cx, cy, R) {
+    const p = palFor(b.k);
+    const g = ctx.createRadialGradient(cx - R * 0.25, cy - R * 0.3, R * 0.05, cx, cy + R * 0.1, R * 1.15);
+    g.addColorStop(0, p.light); g.addColorStop(0.55, p.base); g.addColorStop(1, p.dark);
+    ctx.globalAlpha = 0.86;
+    ctx.fillStyle = g; ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = Math.max(2, R * 0.06); ctx.strokeStyle = p.rim; ctx.globalAlpha = 0.55; ctx.stroke();
+    ctx.globalAlpha = 1;
+    // wet sheen: a shrunken copy of the outline, shifted up-left
+    blobPath(b, 0.74, -R * 0.1, -R * 0.14);
+    ctx.fillStyle = 'rgba(255,255,255,0.13)'; ctx.fill();
+    // bottom glow (light passing through the water)
+    blobPath(b, 0.8, 0, R * 0.12);
+    ctx.lineWidth = Math.max(1.5, R * 0.07); ctx.strokeStyle = 'rgba(255,255,255,0.10)'; ctx.stroke();
+    // specular highlights
+    ctx.fillStyle = 'rgba(255,255,255,0.78)';
+    ctx.beginPath(); ctx.ellipse(cx - R * 0.4, cy - R * 0.46, R * 0.2, R * 0.1, -0.65, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.beginPath(); ctx.arc(cx - R * 0.12, cy - R * 0.62, Math.max(1.2, R * 0.045), 0, Math.PI * 2); ctx.fill();
   }
 
   function drawBlob(b) {
-    blobPath(b);
     const R = b.r * b.scale;
-    ctx.fillStyle = colorFor(b.k);
-    ctx.fill();
+    blobPath(b);
+    drawJelly(b, b.cx, b.cy, R);
     if (facesOn) {
       const [vx, vy] = b.velocity();
       const fast = Math.hypot(vx, vy) > 60;
@@ -867,55 +961,72 @@
     drawNumber(b.k, b.cx, b.cy, R);
   }
 
-  function drawDisc(k, x, y, R, sx = 1, sy = 1, alpha = 1) {
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.translate(x, y); ctx.scale(sx, sy);
-    ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2);
-    ctx.fillStyle = colorFor(k); ctx.fill();
-    if (facesOn) drawFace({ blink: 0.5 }, 0, 0, R, false, Math.PI / 2);
-    drawNumber(k, 0, 0, R);
-    ctx.restore();
+  function drawShelf() {
+    if (S.state !== 'play' && S.state !== 'paused') return;
+    // empty slots show a faint ring while they refill
+    for (let i = 0; i < SLOTS; i++) {
+      if (S.shelf[i]) continue;
+      ctx.strokeStyle = '#1e1e1e'; ctx.lineWidth = 2; ctx.setLineDash([3, 5]);
+      ctx.beginPath(); ctx.arc(slotX(i), LAUNCH_Y, 18, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }
 
-  function drawLauncher() {
-    if (S.state !== 'play' && S.state !== 'paused') return;
-    const r = radiusFor(S.curK);
-    const x = Math.min(Math.max(S.aimX, JAR.l + r + 1), JAR.r - r - 1);
-    if (S.dropsLeft > 0) {
-      ctx.save();
-      ctx.lineWidth = 1.5; ctx.setLineDash([1, 9]); ctx.lineCap = 'round';
-      ctx.strokeStyle = S.holding ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.13)';
-      ctx.beginPath(); ctx.moveTo(x, LAUNCH_Y + r + 6); ctx.lineTo(x, JAR.bot - 6); ctx.stroke();
-      ctx.restore();
-      const ready = S.readyT <= 0;
-      const t = ready ? 1 : Math.max(0, 1 - S.readyT / 0.45);
-      const s = 0.4 + 0.6 * easeOutBack(t);
-      // squash and stretch: tall while held, breathing while idle
-      const breathe = Math.sin(S.time * 3) * 0.025;
-      const sx = S.holding ? 0.92 : 1 + breathe, sy = S.holding ? 1.09 : 1 - breathe;
-      drawDisc(S.curK, x, LAUNCH_Y, r * s, sx, sy, ready ? 1 : 0.5);
+  function powerFor(len) {
+    let lv = 0;
+    for (let i = 0; i < POWER_LEN.length; i++) if (len >= POWER_LEN[i]) lv = i + 1;
+    return lv;
+  }
+
+  function drawAim() {
+    const a = S.aim;
+    if (!a || !a.blob || a.blob.dead) return;
+    const b = a.blob;
+    const len = Math.min(Math.hypot(a.dx, a.dy), POWER_LEN[3] + 10);
+    if (len < 6) return;
+    const ux = a.dx / Math.hypot(a.dx, a.dy), uy = a.dy / Math.hypot(a.dx, a.dy);
+    const lv = a.level;
+    const down = uy > 0.3;
+    const col = lv === 0 ? '#3a3a3a' : down ? '#f2f2f2' : colorFor(b.k);
+    const R = b.r * b.scale;
+    const x0 = b.cx + ux * (R + 4), y0 = b.cy + uy * (R + 4);
+    const x1 = x0 + ux * len, y1 = y0 + uy * len;
+    // track: the full stretchable length with a notch per power level
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#1c1c1c'; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0 + ux * POWER_LEN[3], y0 + uy * POWER_LEN[3]); ctx.stroke();
+    for (let i = 0; i < 4; i++) {
+      const px = x0 + ux * POWER_LEN[i], py = y0 + uy * POWER_LEN[i];
+      ctx.fillStyle = i < lv ? col : '#333';
+      ctx.beginPath(); ctx.arc(px, py, i < lv ? 4.5 : 3, 0, Math.PI * 2); ctx.fill();
     }
-    // next
-    const nx = W - 30, ny = LAUNCH_Y;
-    ctx.fillStyle = '#5a5a5a'; ctx.font = `600 8px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-    ctx.fillText('NEXT', nx, ny - 22);
-    drawDisc(S.nextK, nx, ny, Math.min(14, radiusFor(S.nextK) * 0.6));
-    if (S.mode === 'daily') {
-      ctx.fillStyle = '#5a5a5a'; ctx.font = `600 8px ${FONT}`; ctx.textAlign = 'left';
-      ctx.fillText(('daily · ' + S.daily.name).toUpperCase(), JAR.l, ny - 22);
-    }
+    // stretched shaft + head
+    ctx.strokeStyle = col; ctx.lineWidth = 4 + lv;
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 - ux * 8, y1 - uy * 8); ctx.stroke();
+    const hw = 9 + lv * 1.5;
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(x1 + ux * 6, y1 + uy * 6);
+    ctx.lineTo(x1 - ux * 10 - uy * hw, y1 - uy * 10 + ux * hw);
+    ctx.lineTo(x1 - ux * 10 + uy * hw, y1 - uy * 10 - ux * hw);
+    ctx.closePath(); ctx.fill();
+    // power label
+    ctx.font = `700 9px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = lv ? '#cfcfcf' : '#555';
+    const label = lv === 0 ? 'stretch' : (down ? 'power ' + lv : 'mix · ' + lv);
+    ctx.fillText(label.toUpperCase(), x1 + ux * 22 - uy * 0, y1 + uy * 22 + (Math.abs(uy) < 0.5 ? -14 : 0));
   }
 
   function drawHint() {
-    if (!S.hint || S.state !== 'play' || S.blobs.length) return;
+    if (!S.hint || S.state !== 'play' || S.aim) return;
+    if (S.blobs.some(b => b.mode === 'jar')) return;
     const cy = (DANGER_Y + JAR.bot) / 2;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const lines = [['drag', 'to aim'], ['release', 'to drop'], ['flick down', 'to slam']];
+    const lines = [['drag from a blob', 'stretch the arrow for more power'], ['shoot down', 'to push it into the jar'], ['shoot sideways', 'into a matching blob to mix on top']];
     lines.forEach(([a, b], i) => {
-      const y = cy - 40 + i * 40;
-      ctx.font = `700 17px ${FONT}`; ctx.fillStyle = '#e8e8e8'; ctx.fillText(a, W / 2, y - 7);
-      ctx.font = `400 10px ${FONT}`; ctx.fillStyle = '#5a5a5a'; ctx.fillText(b, W / 2, y + 11);
+      const y = cy - 50 + i * 50;
+      ctx.font = `700 16px ${FONT}`; ctx.fillStyle = '#e8e8e8'; ctx.fillText(a, W / 2, y - 8);
+      ctx.font = `400 9.5px ${FONT}`; ctx.fillStyle = '#5a5a5a'; ctx.fillText(b, W / 2, y + 11);
     });
   }
 
@@ -931,10 +1042,11 @@
     }
     S.rings = S.rings.filter(g => g.t < g.life);
     for (const p of S.particles) {
-      p.t += dt; p.vx *= 0.92; p.vy *= 0.92; p.x += p.vx * dt; p.y += p.vy * dt;
+      // slime droplets: fly out, then drip down
+      p.t += dt; p.vx *= 0.94; p.vy = p.vy * 0.94 + 700 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
       const a = Math.max(0, 1 - p.t / p.life);
-      ctx.globalAlpha = a; ctx.fillStyle = p.c;
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.r * a, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = a * 0.9; ctx.fillStyle = p.c;
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, p.r * (0.6 + a * 0.4), p.r * (0.6 + a * 0.4) * (1 + Math.min(1, Math.abs(p.vy) / 600) * 0.6), 0, 0, Math.PI * 2); ctx.fill();
     }
     ctx.globalAlpha = 1;
     S.particles = S.particles.filter(p => p.t < p.life);
@@ -968,9 +1080,11 @@
     ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * (offX + sx * scale), dpr * (offY + sy * scale));
     drawBackground();
     drawJar();
-    for (const b of S.blobs) drawBlob(b);
+    drawShelf();
+    for (const b of S.blobs) if (b.mode === 'jar') drawBlob(b);
     drawBumpers();
-    drawLauncher();
+    for (const b of S.blobs) if (b.mode === 'shelf') drawBlob(b);
+    drawAim();
     drawHint();
     drawFx(dt);
   }
@@ -995,7 +1109,6 @@
           }
         }
         step(); acc -= DT; steps++;
-        if (S.readyT > 0) S.readyT -= DT;
         if (S.state !== 'play' && !attract()) break;
       }
       if (steps === 3) acc = 0;
@@ -1007,48 +1120,41 @@
   }
 
   // ---------------------------------------------------------------- input
+  // touch near a shelf blob, drag to stretch the arrow, release to shoot
   const toWorld = (cx, cy) => [(cx - offX) / scale, (cy - offY) / scale];
-  let samples = [];
   let pointerId = null;
 
   cv.addEventListener('pointerdown', (e) => {
     audio();
     if (S.state !== 'play' || pointerId !== null) return;
+    const [x, y] = toWorld(e.clientX, e.clientY);
+    let best = null, bd = Infinity;
+    for (const b of S.shelf) {
+      if (!b || b.dead || b.scale < 0.8) continue;
+      const d = Math.hypot(b.cx - x, b.cy - y) - b.r;
+      if (d < bd) { bd = d; best = b; }
+    }
+    if (!best || bd > 70) return;
     pointerId = e.pointerId;
     try { cv.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
-    const [x, y] = toWorld(e.clientX, e.clientY);
-    S.aimX = x; S.holding = true;
-    samples = [{ t: performance.now(), x, y }];
+    S.aim = { blob: best, sx: x, sy: y, dx: 0, dy: 0, level: 0 };
   });
   cv.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== pointerId || !S.holding) return;
+    if (e.pointerId !== pointerId || !S.aim) return;
     const [x, y] = toWorld(e.clientX, e.clientY);
-    S.aimX = x;
-    const t = performance.now();
-    samples.push({ t, x, y });
-    while (samples.length > 2 && t - samples[0].t > 120) samples.shift();
+    const a = S.aim;
+    a.dx = x - a.sx; a.dy = y - a.sy;
+    const lv = powerFor(Math.hypot(a.dx, a.dy));
+    if (lv !== a.level) { if (lv > a.level) { tone(300 + lv * 120, 320 + lv * 120, 0.04, 'sine', 0.06); vibrate(6); } a.level = lv; }
   });
   function release(e) {
     if (e.pointerId !== pointerId) return;
     pointerId = null;
-    if (!S.holding) return;
-    S.holding = false;
-    if (S.state !== 'play' || S.readyT > 0) return;
-    const t = performance.now();
-    while (samples.length > 2 && t - samples[0].t > 120) samples.shift();
-    let vx = 0, vy = 0;
-    if (samples.length >= 2) {
-      const a = samples[0], b = samples[samples.length - 1];
-      const dt = Math.max(0.016, (b.t - a.t) / 1000);
-      if (t - b.t < 80) { vx = (b.x - a.x) / dt; vy = (b.y - a.y) / dt; }
-    }
-    // flick down = fast launch; gentle release = soft drop
-    const flick = vy > 250;
-    let lvy = flick ? Math.min(2600, vy * 1.1) : 40;
-    let lvx = flick ? Math.max(-600, Math.min(600, vx * 0.35)) : 0;
-    if (S.daily && S.daily.noFlick) { lvy = 40; lvx = 0; }
-    if (S.daily && S.daily.allSlam) { lvy = Math.max(lvy, 2200); }
-    launch(lvx, lvy);
+    const a = S.aim; S.aim = null;
+    if (!a || S.state !== 'play' || !a.blob || a.blob.dead || a.blob.mode !== 'shelf') return;
+    if (a.level < 1) return; // not stretched enough: cancel
+    const len = Math.hypot(a.dx, a.dy);
+    shoot(a.blob, a.dx / len, a.dy / len, a.level);
   }
   cv.addEventListener('pointerup', release);
   cv.addEventListener('pointercancel', release);
@@ -1103,6 +1209,7 @@
     saveGame();
     S.state = 'menu'; S.mode = 'classic'; S.daily = null;
     S.blobs = []; S.particles = []; S.rings = []; S.popups = [];
+    S.shelf = [null, null, null]; S.aim = null;
     S.danger = 0; S.knock = 0; S.spawnT = 0;
     jarWidth = 1; layout();
     setState();
@@ -1130,14 +1237,13 @@
 
   function pause() {
     if (S.state !== 'play') return;
-    S.state = 'paused'; S.holding = false; pointerId = null;
+    S.state = 'paused'; S.aim = null; pointerId = null;
     setState();
     saveGame();
     $('pauseGoal').classList.toggle('hidden', S.mode !== 'daily');
     if (S.daily) $('pauseGoal').textContent = S.daily.text;
     show('pause');
   }
-  // called by the Android activity
   window.onAppPause = () => { pause(); saveGame(); };
   window.onBackPressed = () => {
     if (S.state === 'play') { pause(); return true; }
@@ -1145,7 +1251,7 @@
     if (S.state === 'over' || S.state === 'won') { toMenu(); return true; }
     if ($('dailyCard').classList.contains('show')) { $('btnDailyBack').onclick(); return true; }
     if ($('how').classList.contains('show')) { $('btnHowBack').onclick(); return true; }
-    return false; // on the main menu: let the app close
+    return false;
   };
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 
@@ -1158,5 +1264,5 @@
   if (document.fonts && document.fonts.load) document.fonts.load(`800 20px ${FONT}`);
 
   // test hooks
-  window.__gloopy = { step, S, PHYS, Blob, radiusFor, newGame, newDaily, launch, todaysChallenge, JAR: () => JAR, layout, streak };
+  window.__gloopy = { step, S, PHYS, Blob, radiusFor, newGame, newDaily, shoot, todaysChallenge, JAR: () => JAR, layout, streak, slotX, LAUNCH: () => LAUNCH_Y };
 })();

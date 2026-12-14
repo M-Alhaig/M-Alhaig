@@ -1,8 +1,9 @@
 # Gloopy
 
-A squishy soft-body merge puzzle for Android, with a stark flat look and daily challenges.
+A squishy soft-body merge puzzle for Android, with watery, slimy jelly blobs and daily challenges.
 
-- **Drag** to aim the blob, **let go** to drop it gently, **flick down** to slam it in.
+- Three blobs float on a **shelf** above the jar. **Drag** from one and **stretch the arrow**: 4 notches = 4 power levels.
+- Shoot **down** to push it into the jar; shoot **sideways/up** into a matching shelf blob to **mix** them. The mix stays on the shelf until you shoot it.
 - Two blobs with the same number merge into the next one (2 → 4 → 8 → … → 2048 and beyond).
 - A blob resting past the **bumpers** at the top of the jar fills them up; when they're full, you lose.
 - **Daily challenge:** a new goal with a twist every day (narrow jar, no flicks, slam-only, chain reactions, point rush…), the same blob sequence for that day, and a streak counter.
@@ -10,7 +11,7 @@ A squishy soft-body merge puzzle for Android, with a stark flat look and daily c
 
 ## Install
 
-Download `release/Gloopy-1.2.apk` on your phone and open it (allow "install unknown apps" for your browser/files app when asked).
+Download `release/Gloopy-1.3.apk` on your phone and open it (allow "install unknown apps" for your browser/files app when asked).
 
 ## How it's built
 
