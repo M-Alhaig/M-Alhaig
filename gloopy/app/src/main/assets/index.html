@@ -11,45 +11,78 @@
 
 <div id="hud">
   <div class="pill"><span class="lbl">SCORE</span><span id="score">0</span></div>
-  <div class="pill"><span class="lbl">BEST</span><span id="best">0</span></div>
+  <div class="pill"><span class="lbl" id="hud2Label">BEST</span><span id="hud2">0</span></div>
   <button id="btnPause" class="round" aria-label="Pause">&#10074;&#10074;</button>
 </div>
 
 <div id="menu" class="overlay show">
   <div class="card">
-    <h1 class="title">Gloopy</h1>
+    <h1 class="title">gloopy</h1>
     <p class="sub">squishy merge puzzle</p>
     <ul class="howto">
       <li><b>Drag</b> to aim the blob</li>
       <li><b>Let go</b> to drop it gently</li>
       <li><b>Flick down</b> to slam it in fast</li>
-      <li>Two blobs with the <b>same number</b> merge</li>
-      <li>Don't let the jar overflow the red line!</li>
+      <li>Same numbers <b>merge</b> into the next one</li>
+      <li>Don't let the jar overflow the red line</li>
     </ul>
     <button id="btnPlay" class="big">Play</button>
     <button id="btnContinue" class="big alt hidden">Continue</button>
-    <p class="bestline">Best: <span id="menuBest">0</span></p>
+    <button id="btnDaily" class="big daily">
+      <span class="dl">Daily challenge</span>
+      <span class="ds" id="menuDaily">—</span>
+    </button>
+    <p class="bestline">Best <span id="menuBest">0</span> &nbsp;·&nbsp; Streak <span id="menuStreak">0</span> 🔥</p>
+  </div>
+</div>
+
+<div id="dailyCard" class="overlay">
+  <div class="card">
+    <p class="kicker">DAILY CHALLENGE</p>
+    <p class="date" id="dcDate"></p>
+    <h2 id="dcName"></h2>
+    <p class="goal" id="dcText"></p>
+    <p class="streak">Streak: <b id="dcStreak">0</b> 🔥</p>
+    <p id="dcDone" class="done hidden">✓ Completed today</p>
+    <button id="btnDailyStart" class="big">Start</button>
+    <button id="btnDailyBack" class="big alt">Back</button>
   </div>
 </div>
 
 <div id="pause" class="overlay">
   <div class="card">
     <h2>Paused</h2>
+    <p id="pauseGoal" class="goal hidden"></p>
     <button id="btnResume" class="big">Resume</button>
     <button id="btnRestart" class="big alt">Restart</button>
     <button id="btnSound" class="big alt">Sound: On</button>
+    <button id="btnFaces" class="big alt">Blob faces: Off</button>
     <button id="btnHome" class="big alt">Main menu</button>
   </div>
 </div>
 
 <div id="over" class="overlay">
   <div class="card">
-    <h2>Jar overflowed!</h2>
-    <p class="final">Score <span id="finalScore">0</span></p>
-    <p class="final small">Biggest blob <span id="finalMax">2</span></p>
+    <h2 id="overTitle">Jar overflowed!</h2>
+    <div id="overScore">
+      <p class="final">Score <span id="finalScore">0</span></p>
+      <p class="final small">Biggest blob <span id="finalMax">2</span></p>
+    </div>
+    <p id="overGoal" class="goal hidden"></p>
     <p id="newBest" class="newbest hidden">New best!</p>
     <button id="btnAgain" class="big">Play again</button>
     <button id="btnOverHome" class="big alt">Main menu</button>
+  </div>
+</div>
+
+<div id="won" class="overlay">
+  <div class="card">
+    <p class="kicker">DAILY CHALLENGE</p>
+    <h2>Complete!</h2>
+    <p class="goal" id="wonText"></p>
+    <p class="streak big-streak"><b id="wonStreak">1</b> day streak 🔥</p>
+    <p id="wonFirst" class="done hidden">Come back tomorrow for a new one</p>
+    <button id="btnWonHome" class="big">Main menu</button>
   </div>
 </div>
 

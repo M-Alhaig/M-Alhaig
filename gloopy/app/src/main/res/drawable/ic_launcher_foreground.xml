@@ -6,8 +6,8 @@
     android:viewportHeight="108">
     <!-- squished blob body -->
     <path
-        android:fillColor="#FF7AA2"
-        android:strokeColor="#C9496F"
+        android:fillColor="#FF4F81"
+        android:strokeColor="#9E2F52"
         android:strokeWidth="2.5"
         android:pathData="M54,30 C70,30 80,42 80,57 C80,70 70,77 54,77 C38,77 28,70 28,57 C28,42 38,30 54,30 Z" />
     <!-- gloss -->

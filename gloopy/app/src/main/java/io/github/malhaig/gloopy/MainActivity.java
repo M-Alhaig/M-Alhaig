@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         webView = new WebView(this);
-        webView.setBackgroundColor(Color.rgb(0xFD, 0xF3, 0xE7));
+        webView.setBackgroundColor(Color.rgb(0x11, 0x13, 0x1B));
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setVerticalScrollBarEnabled(false);
         webView.setHorizontalScrollBarEnabled(false);
@@ -59,7 +59,7 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient());
         // Pad around camera cutouts so the score bar is never hidden.
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.rgb(0xFD, 0xF3, 0xE7));
+        root.setBackgroundColor(Color.rgb(0x11, 0x13, 0x1B));
         root.addView(webView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         root.setOnApplyWindowInsetsListener((v, insets) -> {
