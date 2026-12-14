@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Gloopy</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud">
+  <div class="pill"><span class="lbl">SCORE</span><span id="score">0</span></div>
+  <div class="pill"><span class="lbl">BEST</span><span id="best">0</span></div>
+  <button id="btnPause" class="round" aria-label="Pause">&#10074;&#10074;</button>
+</div>
+
+<div id="menu" class="overlay show">
+  <div class="card">
+    <h1 class="title">Gloopy</h1>
+    <p class="sub">squishy merge puzzle</p>
+    <ul class="howto">
+      <li><b>Drag</b> to aim the blob</li>
+      <li><b>Let go</b> to drop it gently</li>
+      <li><b>Flick down</b> to slam it in fast</li>
+      <li>Two blobs with the <b>same number</b> merge</li>
+      <li>Don't let the jar overflow the red line!</li>
+    </ul>
+    <button id="btnPlay" class="big">Play</button>
+    <button id="btnContinue" class="big alt hidden">Continue</button>
+    <p class="bestline">Best: <span id="menuBest">0</span></p>
+  </div>
+</div>
+
+<div id="pause" class="overlay">
+  <div class="card">
+    <h2>Paused</h2>
+    <button id="btnResume" class="big">Resume</button>
+    <button id="btnRestart" class="big alt">Restart</button>
+    <button id="btnSound" class="big alt">Sound: On</button>
+    <button id="btnHome" class="big alt">Main menu</button>
+  </div>
+</div>
+
+<div id="over" class="overlay">
+  <div class="card">
+    <h2>Jar overflowed!</h2>
+    <p class="final">Score <span id="finalScore">0</span></p>
+    <p class="final small">Biggest blob <span id="finalMax">2</span></p>
+    <p id="newBest" class="newbest hidden">New best!</p>
+    <button id="btnAgain" class="big">Play again</button>
+    <button id="btnOverHome" class="big alt">Main menu</button>
+  </div>
+</div>
+
+<script src="game.js"></script>
+</body>
+</html>

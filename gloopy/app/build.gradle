@@ -1,0 +1,42 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'io.github.malhaig.gloopy'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'io.github.malhaig.gloopy'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '1.0'
+    }
+
+    signingConfigs {
+        // Shared signing key kept in the repo so every build of this hobby
+        // app can be installed over the previous one. Not for Play Store use.
+        sideload {
+            storeFile file('gloopy-sideload.keystore')
+            storePassword 'gloopy-sideload'
+            keyAlias 'gloopy'
+            keyPassword 'gloopy-sideload'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.sideload
+        }
+        debug {
+            signingConfig signingConfigs.sideload
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
