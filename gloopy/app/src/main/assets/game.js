@@ -96,7 +96,7 @@
   let scale = 1, offX = 0, offY = 0, dpr = 1;
   const JAR = { l: 16, r: W - 16, top: 0, bot: 0, rad: 22 };
   let jarWidth = 1;        // 1 = full width; daily "narrow jar" shrinks it
-  let LAUNCH_Y = 122, DANGER_Y = 168, CEIL_Y = 60;
+  let LAUNCH_Y = 122, DANGER_Y = 168, CEIL_Y = 60, BUMP_Y = 400;
 
   function layout() {
     const sw = window.innerWidth, sh = window.innerHeight;
@@ -117,6 +117,7 @@
     JAR.bot = H - 22;
     const half = (W / 2 - 16) * jarWidth;
     JAR.l = W / 2 - half; JAR.r = W / 2 + half;
+    BUMP_Y = JAR.top + (JAR.bot - JAR.top) * 0.4;   // the two bumpers, one in each side wall
   }
 
   // ---------------------------------------------------------------- blob look
@@ -155,14 +156,34 @@
   const DT = 1 / 60;
   const H_SUB = DT / SUB;
   const DAMP = 0.9997;
+  // Thick water: every blob keeps its volume and holds together, but has almost no
+  // stiffness of its own. Its skin can stretch a little for free, so under its own
+  // weight it settles into a flat puddle (bigger blobs flatter), and nothing is sticky:
+  // blobs slide off each other and off the glass.
   const PHYS = {
-    shape: 0.0022,  // pull back to round: very low, so blobs slump like water
-    pressure: 0.8,  // keep area / volume (slightly springy = wobbly)
-    stretch: 0.14,  // skin resisting stretch: weak surface tension, lets blobs spread
-    crumple: 0.4,   // skin resisting compression: stops the outline wrinkling
-    wallFr: 0.47,   // slime on glass: sliding speed lost by points touching a wall
-    wallDrag: 0.035, // ...and by points hovering just off it
-    wallPull: 0.055, // how hard points just off a wall are drawn back onto it
+    shape: 0.0006,  // pull back to round: very low, and weaker still for big blobs
+    pressure: 1,    // keep area / volume
+    slack: 0.06,    // skin stretch that costs nothing...
+    slackK: 0.015,  // ...plus this much per size step, so bigger blobs spread flatter
+    stretch: 0.6,   // skin resisting stretch beyond the slack: surface tension
+    crumple: 0.35,  // skin resisting compression: stops the outline wrinkling
+    smooth: 0.08,   // irons out small bumps in the outline
+    hydro: 0.008,   // liquid weight: flattens the top of a resting blob
+    visc: 0.014,    // thickness: points are pulled towards their blob's own motion
+    contactFr: 0.025, // blob on blob: sliding is barely slowed
+    wallFr: 0.06,   // blob on glass
+    floorFr: 0.12,  // blob on the floor
+  };
+  // bumpers: spring pistons in the side walls. Blobs press them back into the wall;
+  // when both are pushed all the way in at the same time, the game is over.
+  const BUMP = {
+    depth: 22,      // how far a resting bumper sticks out of the wall
+    half: 24,       // half the length of its straight face
+    rad: 11,        // rounding of its ends
+    mass: 320,      // heavier = harder to shove by a single impact
+    spring: 110,    // pushes it back out (per unit of travel)
+    preload: 4,     // extra push it already has when fully out
+    hold: 0.4,      // seconds both must stay fully pushed in (not just bumped by a falling blob)
   };
 
   let nextId = 1;
@@ -181,6 +202,8 @@
       this.edge0 = 2 * this.r * Math.sin(Math.PI / n);
       this.scale = startScale;
       this.mass = this.r * this.r;
+      this.slack = 1 + PHYS.slack + PHYS.slackK * Math.min(k, 8);
+      this.shapeK = PHYS.shape * (19 / this.r) * (19 / this.r);
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2;
         this.qx[i] = Math.cos(a); this.qy[i] = Math.sin(a);
@@ -266,14 +289,64 @@
       for (let i = 0; i < n; i++) { x[i] += lam * gx[i]; y[i] += lam * gy[i]; }
     }
     // membrane: neighbouring points keep their rest spacing
+    // liquid weight: pressure grows with depth, so the lower part of a resting blob
+    // bulges out sideways and the area constraint pulls the top down: a flat puddle
+    hydro(k) {
+      const n = this.n, x = this.x, y = this.y, tx = this.gx;
+      let top = Infinity; for (let i = 0; i < n; i++) if (y[i] < top) top = y[i];
+      const s = k / this.r;
+      let mx = 0;
+      for (let i = 0; i < n; i++) {
+        const p = i === 0 ? n - 1 : i - 1, q = i === n - 1 ? 0 : i + 1;
+        const f = (y[i] - top) * s;
+        tx[i] = 0.5 * (y[q] - y[p]) * f;
+        mx += tx[i];
+      }
+      // sideways only, and purely internal: the blob spreads out, it is not pushed anywhere
+      mx /= n;
+      for (let i = 0; i < n; i++) x[i] += tx[i] - mx;
+    }
+    // membrane: neighbouring points stay between their rest spacing and a little more
     membrane(stretch, crumple) {
       const n = this.n, x = this.x, y = this.y, L = this.edge0 * this.scale;
+      const Lmax = L * this.slack;
       for (let i = 0; i < n; i++) {
         const j = i === n - 1 ? 0 : i + 1;
         const dx = x[j] - x[i], dy = y[j] - y[i];
         const d = Math.sqrt(dx * dx + dy * dy) || 1e-6;
-        const f = (d - L) / d * 0.5 * (d > L ? stretch : crumple);
+        let f;
+        if (d > Lmax) f = (d - Lmax) / d * 0.5 * stretch;
+        else if (d < L) f = (d - L) / d * 0.5 * crumple;
+        else continue;
         x[i] += dx * f; y[i] += dy * f; x[j] -= dx * f; y[j] -= dy * f;
+      }
+    }
+    // irons out small bumps and kinks in the outline without rounding the blob off
+    // (a fourth-order smoothing: strong on short wiggles, almost nothing on the overall shape)
+    smooth(k) {
+      const n = this.n, x = this.x, y = this.y, lx = this.gx, ly = this.gy;
+      for (let i = 0; i < n; i++) {
+        const p = i === 0 ? n - 1 : i - 1, q = i === n - 1 ? 0 : i + 1;
+        lx[i] = (x[p] + x[q]) * 0.5 - x[i]; ly[i] = (y[p] + y[q]) * 0.5 - y[i];
+      }
+      let px = lx[n - 1], py = ly[n - 1];
+      const fx = lx[0], fy = ly[0];
+      for (let i = 0; i < n; i++) {
+        const qx = i === n - 1 ? fx : lx[i + 1], qy = i === n - 1 ? fy : ly[i + 1];
+        const cx = lx[i], cy = ly[i];
+        x[i] -= ((px + qx) * 0.5 - cx) * k; y[i] -= ((py + qy) * 0.5 - cy) * k;
+        px = cx; py = cy;
+      }
+    }
+    // viscosity: each point's velocity is drawn towards the blob's mean velocity,
+    // so the blob flows as one thick body instead of wobbling like jelly
+    viscous(k) {
+      const n = this.n; let vx = 0, vy = 0;
+      for (let i = 0; i < n; i++) { vx += this.x[i] - this.ox[i]; vy += this.y[i] - this.oy[i]; }
+      vx /= n; vy /= n;
+      for (let i = 0; i < n; i++) {
+        this.ox[i] += ((this.x[i] - this.ox[i]) - vx) * k;
+        this.oy[i] += ((this.y[i] - this.oy[i]) - vy) * k;
       }
     }
     // how far the outline is from round (drives the squint face and squish sound)
@@ -295,12 +368,11 @@
     }
   }
 
-  // Slime on glass: points touching a wall lose most of their sliding speed, and
-  // points just off a side wall are drawn back to it, so blobs cling and ooze down.
+  // the glass is slippery: blobs slide down and along it
   function walls(b) {
     const n = b.n, L = JAR.l, R = JAR.r, B = JAR.bot;
     const jar = b.mode === 'jar';
-    const fr = jar ? 0.6 : 0.3, wallFr = jar ? PHYS.wallFr : 0.3, cling = jar ? 7 : 0;
+    const fr = jar ? PHYS.floorFr : 0.3, wallFr = jar ? PHYS.wallFr : 0.3;
     let hit = 0;
     const C = b.mode === 'shelf' ? CEIL_Y : -1e9;
     for (let i = 0; i < n; i++) {
@@ -311,36 +383,27 @@
       } else if (b.x[i] > R) {
         b.x[i] = R; b.oy[i] = b.y[i] - (b.y[i] - b.oy[i]) * (1 - wallFr);
         if (b.ox[i] > R) b.ox[i] = R;
-      } else if (cling && b.y[i] > DANGER_Y) {
-        if (b.x[i] < L + cling) { b.x[i] -= (b.x[i] - L) * PHYS.wallPull; b.oy[i] += (b.y[i] - b.oy[i]) * PHYS.wallDrag; }
-        else if (b.x[i] > R - cling) { b.x[i] += (R - b.x[i]) * PHYS.wallPull; b.oy[i] += (b.y[i] - b.oy[i]) * PHYS.wallDrag; }
       }
       if (b.y[i] > B) {
         const v = b.y[i] - b.oy[i]; if (v > hit) hit = v;
         b.y[i] = B; b.ox[i] = b.x[i] - (b.x[i] - b.ox[i]) * (1 - fr);
         if (b.oy[i] > B) b.oy[i] = B;
-      } else if (cling && b.y[i] > B - cling) {
-        b.y[i] += (B - b.y[i]) * 0.05;
       }
     }
     return hit / H_SUB;
   }
 
   // Push points of A that are inside polygon B back out; returns true on contact.
-  // Slime: jar blobs also grab points that are just outside each other, so
-  // touching blobs stick together and stretch a little before letting go.
-  const STICK_RANGE = 7;
+  // Nothing sticks: touching blobs only push, and slide past each other easily.
   function collidePoints(A, B, wA, wB) {
-    const sticky = A.mode === 'jar' && B.mode === 'jar';
-    const m0 = sticky ? STICK_RANGE : 0;
-    if (A.maxX < B.minX - m0 || A.minX > B.maxX + m0 || A.maxY < B.minY - m0 || A.minY > B.maxY + m0) return false;
+    if (A.maxX < B.minX || A.minX > B.maxX || A.maxY < B.minY || A.minY > B.maxY) return false;
     const n = A.n, m = B.n;
     const bx = B.x, by = B.y;
     let contact = false;
     for (let i = 0; i < n; i++) {
       const px = A.x[i], py = A.y[i];
-      if (px < B.minX - m0 || px > B.maxX + m0 || py < B.minY - m0 || py > B.maxY + m0) continue;
-      const qx = px - B.bcx, qy = py - B.bcy, rr = B.reach + m0;
+      if (px < B.minX || px > B.maxX || py < B.minY || py > B.maxY) continue;
+      const qx = px - B.bcx, qy = py - B.bcy, rr = B.reach;
       if (qx * qx + qy * qy > rr * rr) continue;
       let inside = false;
       for (let j = 0, k = m - 1; j < m; k = j++) {
@@ -350,7 +413,8 @@
           if (px < xint) inside = !inside;
         }
       }
-      if (!inside && !sticky) continue;
+      if (!inside) continue;
+      contact = true;
       let best = Infinity, bj = 0, bt = 0, bcx = 0, bcy = 0;
       for (let j = 0; j < m; j++) {
         const j2 = j + 1 === m ? 0 : j + 1;
@@ -362,28 +426,74 @@
         const d2 = (px - cx) * (px - cx) + (py - cy) * (py - cy);
         if (d2 < best) { best = d2; bj = j; bt = t; bcx = cx; bcy = cy; }
       }
-      let f;
-      if (inside) { f = 1.02; contact = true; }
-      else {
-        const d = Math.sqrt(best);
-        if (d > STICK_RANGE) continue;
-        f = 0.045; // gentle pull back towards the other blob's skin
-      }
-      const dx = (bcx - px) * f, dy = (bcy - py) * f;
+      const dx = (bcx - px) * 1.02, dy = (bcy - py) * 1.02;
       A.x[i] += dx * wA; A.y[i] += dy * wA;
       const j2 = bj + 1 === m ? 0 : bj + 1;
       const lam = 1 / ((1 - bt) * (1 - bt) + bt * bt);
       const f0 = (1 - bt) * lam * wB, f1 = bt * lam * wB;
       B.x[bj] -= dx * f0; B.y[bj] -= dy * f0;
       B.x[j2] -= dx * f1; B.y[j2] -= dy * f1;
-      // slime: relative sliding along a contact is heavily damped
+      // a touch of friction along the contact so piles can settle
       const evx = ((B.x[bj] - B.ox[bj]) * (1 - bt) + (B.x[j2] - B.ox[j2]) * bt);
       const evy = ((B.y[bj] - B.oy[bj]) * (1 - bt) + (B.y[j2] - B.oy[j2]) * bt);
       const rvx = (A.x[i] - A.ox[i]) - evx, rvy = (A.y[i] - A.oy[i]) - evy;
-      const damp = inside ? 0.16 : 0.08;
-      A.ox[i] += rvx * damp * wA * 2; A.oy[i] += rvy * damp * wA * 2;
+      A.ox[i] += rvx * PHYS.contactFr * wA * 2; A.oy[i] += rvy * PHYS.contactFr * wA * 2;
     }
     return contact;
+  }
+
+  // ---------------------------------------------------------------- bumpers
+  // Each bumper is a rounded piston whose face sits `d` units out of its wall
+  // (0 = pushed flush into the wall, BUMP.depth = fully out).
+  const bumpers = [{ side: -1, d: BUMP.depth, od: BUMP.depth, t: 0 }, { side: 1, d: BUMP.depth, od: BUMP.depth, t: 0 }];
+  function resetBumpers() { for (const p of bumpers) { p.d = p.od = BUMP.depth; p.t = 0; } }
+  const bumpAxisX = (p) => p.side < 0 ? JAR.l + p.d - BUMP.rad : JAR.r - p.d + BUMP.rad;
+
+  function moveBumpers() {
+    const h2 = H_SUB * H_SUB;
+    for (const p of bumpers) {
+      const v = (p.d - p.od) * 0.95;
+      p.od = p.d;
+      p.d += v + BUMP.spring * (BUMP.depth + BUMP.preload - p.d) * h2;
+      if (p.d > BUMP.depth) { p.d = BUMP.depth; if (p.od > p.d) p.od = p.d; }
+      else if (p.d < 0) { p.d = 0; if (p.od < 0) p.od = 0; }
+    }
+  }
+
+  function collideBumpers(b) {
+    const rad = BUMP.rad, top = BUMP_Y - BUMP.half, bot = BUMP_Y + BUMP.half;
+    if (b.maxY < top - rad || b.minY > bot + rad) return;
+    const mp = b.mass / b.n, wP = BUMP.mass / (BUMP.mass + mp), wB = mp / (BUMP.mass + mp);
+    for (const p of bumpers) {
+      const ax = bumpAxisX(p);
+      if (p.side < 0 ? b.minX > ax + rad : b.maxX < ax - rad) continue;
+      for (let i = 0; i < b.n; i++) {
+        const y = b.y[i], x = b.x[i];
+        const cy = y < top ? top : y > bot ? bot : y;
+        const dx = x - ax, dy = y - cy, d2 = dx * dx + dy * dy;
+        if (d2 >= rad * rad) continue;
+        const d = Math.sqrt(d2) || 1e-6, pen = rad - d;
+        const nx = dx / d, ny = dy / d;
+        b.x[i] += nx * pen * wP; b.y[i] += ny * pen * wP;
+        const into = p.side < 0 ? nx : -nx;           // how square-on the push is
+        if (into > 0) p.d = Math.max(0, p.d - pen * wB * into);
+      }
+    }
+  }
+
+  // Thick liquid doesn't splash: a blob that has been in the jar for a moment can't
+  // be flung upwards (squeezed by a hard shot, or by a merge next to it) or move
+  // faster than a long fall.
+  const UP_MAX = 420, SPEED_MAX = 1700;
+  function calm(b) {
+    let [vx, vy] = b.velocity();
+    let dvx = 0, dvy = 0;
+    if (vy < -UP_MAX) { dvy = -UP_MAX - vy; vy = -UP_MAX; }
+    const sp = Math.hypot(vx, vy);
+    if (sp > SPEED_MAX) { const f = SPEED_MAX / sp; dvx += vx * (f - 1); dvy += vy * (f - 1); }
+    if (!dvx && !dvy) return;
+    const ox = dvx * H_SUB, oy = dvy * H_SUB;
+    for (let i = 0; i < b.n; i++) { b.ox[i] -= ox; b.oy[i] -= oy; }
   }
 
   // safety net: if two centres get far too close, shove them apart
@@ -394,8 +504,10 @@
     if (d >= minD) return;
     const push = (minD - d), nx = dx / d, ny = dy / d;
     const tot = A.mass + B.mass, wa = B.mass / tot, wb = A.mass / tot;
-    for (let i = 0; i < A.n; i++) { A.x[i] -= nx * push * wa; A.y[i] -= ny * push * wa; }
-    for (let i = 0; i < B.n; i++) { B.x[i] += nx * push * wb; B.y[i] += ny * push * wb; }
+    // moved without gaining speed, so the correction can't fling a blob
+    const ax = nx * push * wa, ay = ny * push * wa, bx = nx * push * wb, by = ny * push * wb;
+    for (let i = 0; i < A.n; i++) { A.x[i] -= ax; A.y[i] -= ay; A.ox[i] -= ax; A.oy[i] -= ay; }
+    for (let i = 0; i < B.n; i++) { B.x[i] += bx; B.y[i] += by; B.ox[i] += bx; B.oy[i] += by; }
   }
 
   // ---------------------------------------------------------------- daily challenges
@@ -472,7 +584,7 @@
 
   // ---------------------------------------------------------------- game state
   const FONT = '"Unb", "Arial Black", sans-serif';
-  const LOSS_TIME = 3;     // seconds a blob may sit past the bumpers
+  const SPILL_TIME = 2;    // seconds a settled blob may sit above the jar's rim
   const SLOTS = 3;
   const POWER_LEN = [34, 72, 110, 148];      // arrow stretch needed for power 1..4 (world units)
   const POWER_SPEED = [420, 900, 1500, 2300];
@@ -539,7 +651,8 @@
   function resetBoard() {
     S.blobs = []; S.particles = []; S.popups = []; S.rings = [];
     S.shelf = [null, null, null]; S.slotT = [0, 0, 0];
-    S.score = 0; S.maxK = 1; S.danger = 0; S.knock = 0;
+    S.score = 0; S.maxK = 1; S.danger = 0; S.knock = 0; S.bothT = 0;
+    resetBumpers();
     S.chain = 0; S.bestChain = 0; S.quietT = 0;
     S.aim = null;
   }
@@ -708,11 +821,15 @@
     const mergeCand = [];
     let impact = 0;
     for (let s = 0; s < SUB; s++) {
+      moveBumpers();
       for (const b of blobs) { integrate(b); if (b.mode === 'shelf') anchor(b); }
       for (const b of blobs) {
+        b.viscous(PHYS.visc);
         b.membrane(PHYS.stretch, PHYS.crumple);
+        b.smooth(PHYS.smooth);
+        if (b.mode === 'jar') b.hydro(PHYS.hydro);
         b.pressure(PHYS.pressure);
-        b.shapeMatch(PHYS.shape);
+        b.shapeMatch(b.shapeK);
         b.bounds();
       }
       const n = blobs.length;
@@ -720,8 +837,9 @@
         const A = blobs[i];
         for (let j = i + 1; j < n; j++) {
           const B = blobs[j];
-          if (A.maxX < B.minX - STICK_RANGE || A.minX > B.maxX + STICK_RANGE || A.maxY < B.minY - STICK_RANGE || A.minY > B.maxY + STICK_RANGE) continue;
-          const tot = A.mass + B.mass, wa = B.mass / tot, wb = A.mass / tot;
+          if (A.maxX < B.minX || A.minX > B.maxX || A.maxY < B.minY || A.minY > B.maxY) continue;
+          // heavier blobs give way less, but never so little that a big blob crushes a small one
+          const tot = A.mass + B.mass, wa = Math.min(0.75, Math.max(0.25, B.mass / tot)), wb = 1 - wa;
           const c1 = collidePoints(A, B, wa, wb);
           const c2 = collidePoints(B, A, wb, wa);
           if (c1 || c2) {
@@ -738,12 +856,14 @@
         }
       }
       for (const b of blobs) {
+        b.pressure(PHYS.pressure);   // second volume pass, after the pushing about
+        if (b.mode === 'jar') collideBumpers(b);
         const hit = walls(b);
         if (hit > 0 && !b.landed) { impact = Math.max(impact, hit); b.landed = true; }
         b.bounds();
       }
     }
-    for (const b of blobs) b.centroid();
+    for (const b of blobs) { b.centroid(); if (b.mode === 'jar' && b.age > 0.35) calm(b); }
     S.squishT -= DT;
     if (!attract() && impact > 500 && S.squishT <= 0) { sfx.squish(); S.squishT = 0.1; }
 
@@ -765,28 +885,32 @@
     if (mergeCand.length) S.blobs = S.blobs.filter(b => !b.dead);
     S.quietT += DT;
 
-    // loss check (jar blobs only): a settled blob past the bumpers fills the bumper meter
-    let worst = 0;
+    // loss check: both bumpers pushed all the way into the walls at the same time.
+    // (Backstop: a settled blob heaped above the jar's rim also ends the game.)
+    const pushL = 1 - bumpers[0].d / BUMP.depth, pushR = 1 - bumpers[1].d / BUMP.depth;
+    const both = pushL > 0.97 && pushR > 0.97;
+    S.bothT = both ? (S.bothT || 0) + DT : 0;
+    let spill = 0;
     for (const b of S.blobs) {
       if (b.mode !== 'jar' || b.age < 1.3) { b.overT = 0; continue; }
-      if (b.minY < DANGER_Y) b.overT += DT;
-      else b.overT = Math.max(0, b.overT - DT * 2);
-      if (b.overT > worst) worst = b.overT;
+      if (b.minY < JAR.top - 8) b.overT += DT; else b.overT = 0;
+      if (b.overT > spill) spill = b.overT;
     }
+    const lost = S.bothT >= BUMP.hold || spill >= SPILL_TIME;
     if (attract()) {
-      if (worst > 0.2) {
+      if (lost) {
         for (const b of S.blobs) burst(b.cx, b.cy, b.k, b.r);
-        S.blobs = [];
+        S.blobs = []; S.bothT = 0;
       }
       return;
     }
-    S.danger = Math.min(1, worst / LOSS_TIME);
-    if (worst > 0) {
+    S.danger = Math.min(pushL, pushR);
+    if (S.danger > 0.75 && S.state === 'play') {
       S.warnT -= DT;
-      if (S.warnT <= 0) { sfx.warn(); S.warnT = 0.5 - S.danger * 0.3; }
+      if (S.warnT <= 0) { sfx.warn(); S.warnT = 0.55 - (S.danger - 0.75) * 1.2; }
     }
     if (S.mode === 'daily') checkDaily();
-    if (S.state === 'play' && worst >= LOSS_TIME) gameOver();
+    if (S.state === 'play' && lost) gameOver();
   }
 
   function dailyProgress() {
@@ -866,36 +990,34 @@
     ctx.stroke();
   }
 
+  function mixHex(a, b, t) {
+    const A = parseInt(a.slice(1), 16), B = parseInt(b.slice(1), 16);
+    const ch = (sh) => Math.round(((A >> sh) & 255) + ((((B >> sh) & 255) - ((A >> sh) & 255)) * t));
+    return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+  }
+
+  // the bumpers: flat pistons in the walls that turn red as they are pushed in
   function drawBumpers() {
-    const { l, r } = JAR;
-    const y = DANGER_Y;
-    const d = S.danger;
-    const flash = d > 0 ? 0.5 + 0.5 * Math.sin(S.time * (10 + d * 14)) : 0;
-    let push = d * 5;
-    if (S.knock > 0) push = 10 * S.knock * Math.abs(Math.sin(S.knock * 26));
-    const len = 26, th = 12;
-    const lineCol = S.knock > 0 ? '#ff2e2e' : d > 0 ? `rgba(255,46,46,${0.35 + flash * 0.5})` : '#1d1d1d';
-    ctx.save();
-    if (d === 0 && S.knock === 0) ctx.setLineDash([3, 7]);
-    ctx.lineWidth = d > 0 || S.knock > 0 ? 2 : 1.5;
-    ctx.strokeStyle = lineCol;
-    ctx.beginPath(); ctx.moveTo(l + len + push, y); ctx.lineTo(r - len - push, y); ctx.stroke();
-    ctx.restore();
-    for (const side of [-1, 1]) {
-      const x0 = side < 0 ? l - 6 + push : r + 6 - len - push;
-      ctx.fillStyle = S.knock > 0 ? '#ff2e2e' : '#1f1f1f';
-      roundRectPath(x0, y - th / 2, len, th, th / 2);
-      ctx.fill();
-      if (d > 0 && S.knock === 0) {
-        const w = Math.max(th, len * d);
-        const fx = side < 0 ? x0 : x0 + len - w;
-        ctx.fillStyle = `rgba(255,46,46,${0.75 + flash * 0.25})`;
-        roundRectPath(fx, y - th / 2, w, th, th / 2);
-        ctx.fill();
-      }
-      ctx.fillStyle = d > 0 || S.knock > 0 ? '#ffffff' : '#3a3a3a';
-      const cx = side < 0 ? x0 + len - th / 2 : x0 + th / 2;
-      ctx.beginPath(); ctx.arc(cx, y, 2.2, 0, Math.PI * 2); ctx.fill();
+    const rad = BUMP.rad, hh = BUMP.half + rad, y0 = BUMP_Y - hh;
+    const alarm = S.danger > 0.75 ? 0.5 + 0.5 * Math.sin(S.time * 22) : 0;
+    for (const p of bumpers) {
+      const push = 1 - p.d / BUMP.depth;
+      // housing the piston slides into
+      ctx.fillStyle = '#121212';
+      const hx = p.side < 0 ? JAR.l - 16 : JAR.r + 2;
+      roundRectPath(hx, y0 - 4, 14, hh * 2 + 8, 5); ctx.fill();
+      // the piston itself
+      let col = mixHex('#2c2c2c', '#ff2e2e', Math.min(1, push * push * 1.15));
+      if (S.knock > 0) col = Math.sin(S.knock * 30) > 0 ? '#ff2e2e' : '#ffffff';
+      else if (alarm && push > 0.75) col = mixHex('#ff2e2e', '#ffffff', alarm * 0.6);
+      ctx.fillStyle = col;
+      const face = p.side < 0 ? JAR.l + p.d : JAR.r - p.d;
+      const x0 = p.side < 0 ? JAR.l - 12 : face, x1 = p.side < 0 ? face : JAR.r + 12;
+      roundRectPath(x0, y0, Math.max(rad, x1 - x0), hh * 2, rad); ctx.fill();
+      // travel mark: a notch on the housing that the piston face meets when fully in
+      ctx.fillStyle = push > 0.97 ? '#ffffff' : '#3a3a3a';
+      const mx = p.side < 0 ? JAR.l - 9 : JAR.r + 5;
+      ctx.fillRect(mx, BUMP_Y - 1, 4, 2);
     }
   }
 
@@ -1096,9 +1218,9 @@
     ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * (offX + sx * scale), dpr * (offY + sy * scale));
     drawBackground();
     drawJar();
+    drawBumpers();
     drawShelf();
     for (const b of S.blobs) if (b.mode === 'jar') drawBlob(b);
-    drawBumpers();
     for (const b of S.blobs) if (b.mode === 'shelf') drawBlob(b);
     drawAim();
     drawHint();
@@ -1226,7 +1348,8 @@
     S.state = 'menu'; S.mode = 'classic'; S.daily = null;
     S.blobs = []; S.particles = []; S.rings = []; S.popups = [];
     S.shelf = [null, null, null]; S.aim = null;
-    S.danger = 0; S.knock = 0; S.spawnT = 0;
+    S.danger = 0; S.knock = 0; S.spawnT = 0; S.bothT = 0;
+    resetBumpers();
     jarWidth = 1; layout();
     setState();
     refreshMenu();
@@ -1280,5 +1403,5 @@
   if (document.fonts && document.fonts.load) document.fonts.load(`800 20px ${FONT}`);
 
   // test hooks
-  window.__gloopy = { step, S, PHYS, Blob, radiusFor, newGame, newDaily, shoot, todaysChallenge, JAR: () => JAR, layout, streak, slotX, LAUNCH: () => LAUNCH_Y };
+  window.__gloopy = { step, S, PHYS, BUMP, bumpers, BUMP_Y: () => BUMP_Y, Blob, radiusFor, newGame, newDaily, shoot, todaysChallenge, JAR: () => JAR, layout, streak, slotX, LAUNCH: () => LAUNCH_Y };
 })();
