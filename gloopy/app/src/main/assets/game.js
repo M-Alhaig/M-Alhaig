@@ -156,9 +156,13 @@
   const H_SUB = DT / SUB;
   const DAMP = 0.9997;
   const PHYS = {
-    shape: 0.0045,  // pull back to round (low = very squishy)
-    pressure: 0.75, // keep area / volume (slightly springy = wobbly water)
-    membrane: 0.32, // keep the skin evenly stretched (soft = jiggly)
+    shape: 0.0022,  // pull back to round: very low, so blobs slump like water
+    pressure: 0.8,  // keep area / volume (slightly springy = wobbly)
+    stretch: 0.14,  // skin resisting stretch: weak surface tension, lets blobs spread
+    crumple: 0.4,   // skin resisting compression: stops the outline wrinkling
+    wallFr: 0.47,   // slime on glass: sliding speed lost by points touching a wall
+    wallDrag: 0.035, // ...and by points hovering just off it
+    wallPull: 0.055, // how hard points just off a wall are drawn back onto it
   };
 
   let nextId = 1;
@@ -213,6 +217,14 @@
         if (x < a) a = x; if (x > b) b = x; if (y < c) c = y; if (y > d) d = y;
       }
       this.minX = a; this.maxX = b; this.minY = c; this.maxY = d;
+      // bounding circle around the box centre, for quick rejects
+      const mx = (a + b) / 2, my = (c + d) / 2;
+      let r2 = 0;
+      for (let i = 0; i < n; i++) {
+        const dx = this.x[i] - mx, dy = this.y[i] - my, q = dx * dx + dy * dy;
+        if (q > r2) r2 = q;
+      }
+      this.bcx = mx; this.bcy = my; this.reach = Math.sqrt(r2);
     }
     area() {
       const n = this.n, x = this.x, y = this.y; let a = 0;
@@ -254,13 +266,13 @@
       for (let i = 0; i < n; i++) { x[i] += lam * gx[i]; y[i] += lam * gy[i]; }
     }
     // membrane: neighbouring points keep their rest spacing
-    membrane(stiff) {
+    membrane(stretch, crumple) {
       const n = this.n, x = this.x, y = this.y, L = this.edge0 * this.scale;
       for (let i = 0; i < n; i++) {
         const j = i === n - 1 ? 0 : i + 1;
         const dx = x[j] - x[i], dy = y[j] - y[i];
         const d = Math.sqrt(dx * dx + dy * dy) || 1e-6;
-        const f = (d - L) / d * 0.5 * stiff;
+        const f = (d - L) / d * 0.5 * (d > L ? stretch : crumple);
         x[i] += dx * f; y[i] += dy * f; x[j] -= dx * f; y[j] -= dy * f;
       }
     }
@@ -283,37 +295,53 @@
     }
   }
 
+  // Slime on glass: points touching a wall lose most of their sliding speed, and
+  // points just off a side wall are drawn back to it, so blobs cling and ooze down.
   function walls(b) {
-    const n = b.n, L = JAR.l, R = JAR.r, B = JAR.bot, fr = 0.3;
+    const n = b.n, L = JAR.l, R = JAR.r, B = JAR.bot;
+    const jar = b.mode === 'jar';
+    const fr = jar ? 0.6 : 0.3, wallFr = jar ? PHYS.wallFr : 0.3, cling = jar ? 7 : 0;
     let hit = 0;
     const C = b.mode === 'shelf' ? CEIL_Y : -1e9;
     for (let i = 0; i < n; i++) {
       if (b.y[i] < C) { b.y[i] = C; if (b.oy[i] < C) b.oy[i] = C + (C - b.oy[i]) * 0.4; }
       if (b.x[i] < L) {
-        b.x[i] = L; b.oy[i] = b.y[i] - (b.y[i] - b.oy[i]) * (1 - fr);
+        b.x[i] = L; b.oy[i] = b.y[i] - (b.y[i] - b.oy[i]) * (1 - wallFr);
         if (b.ox[i] < L) b.ox[i] = L;
       } else if (b.x[i] > R) {
-        b.x[i] = R; b.oy[i] = b.y[i] - (b.y[i] - b.oy[i]) * (1 - fr);
+        b.x[i] = R; b.oy[i] = b.y[i] - (b.y[i] - b.oy[i]) * (1 - wallFr);
         if (b.ox[i] > R) b.ox[i] = R;
+      } else if (cling && b.y[i] > DANGER_Y) {
+        if (b.x[i] < L + cling) { b.x[i] -= (b.x[i] - L) * PHYS.wallPull; b.oy[i] += (b.y[i] - b.oy[i]) * PHYS.wallDrag; }
+        else if (b.x[i] > R - cling) { b.x[i] += (R - b.x[i]) * PHYS.wallPull; b.oy[i] += (b.y[i] - b.oy[i]) * PHYS.wallDrag; }
       }
       if (b.y[i] > B) {
         const v = b.y[i] - b.oy[i]; if (v > hit) hit = v;
         b.y[i] = B; b.ox[i] = b.x[i] - (b.x[i] - b.ox[i]) * (1 - fr);
         if (b.oy[i] > B) b.oy[i] = B;
+      } else if (cling && b.y[i] > B - cling) {
+        b.y[i] += (B - b.y[i]) * 0.05;
       }
     }
     return hit / H_SUB;
   }
 
-  // push points of A that are inside polygon B back out; returns true on contact
+  // Push points of A that are inside polygon B back out; returns true on contact.
+  // Slime: jar blobs also grab points that are just outside each other, so
+  // touching blobs stick together and stretch a little before letting go.
+  const STICK_RANGE = 7;
   function collidePoints(A, B, wA, wB) {
-    if (A.maxX < B.minX || A.minX > B.maxX || A.maxY < B.minY || A.minY > B.maxY) return false;
+    const sticky = A.mode === 'jar' && B.mode === 'jar';
+    const m0 = sticky ? STICK_RANGE : 0;
+    if (A.maxX < B.minX - m0 || A.minX > B.maxX + m0 || A.maxY < B.minY - m0 || A.minY > B.maxY + m0) return false;
     const n = A.n, m = B.n;
     const bx = B.x, by = B.y;
     let contact = false;
     for (let i = 0; i < n; i++) {
       const px = A.x[i], py = A.y[i];
-      if (px < B.minX || px > B.maxX || py < B.minY || py > B.maxY) continue;
+      if (px < B.minX - m0 || px > B.maxX + m0 || py < B.minY - m0 || py > B.maxY + m0) continue;
+      const qx = px - B.bcx, qy = py - B.bcy, rr = B.reach + m0;
+      if (qx * qx + qy * qy > rr * rr) continue;
       let inside = false;
       for (let j = 0, k = m - 1; j < m; k = j++) {
         const yj = by[j], yk = by[k];
@@ -322,8 +350,7 @@
           if (px < xint) inside = !inside;
         }
       }
-      if (!inside) continue;
-      contact = true;
+      if (!inside && !sticky) continue;
       let best = Infinity, bj = 0, bt = 0, bcx = 0, bcy = 0;
       for (let j = 0; j < m; j++) {
         const j2 = j + 1 === m ? 0 : j + 1;
@@ -335,16 +362,26 @@
         const d2 = (px - cx) * (px - cx) + (py - cy) * (py - cy);
         if (d2 < best) { best = d2; bj = j; bt = t; bcx = cx; bcy = cy; }
       }
-      const dx = (bcx - px) * 1.02, dy = (bcy - py) * 1.02;
+      let f;
+      if (inside) { f = 1.02; contact = true; }
+      else {
+        const d = Math.sqrt(best);
+        if (d > STICK_RANGE) continue;
+        f = 0.045; // gentle pull back towards the other blob's skin
+      }
+      const dx = (bcx - px) * f, dy = (bcy - py) * f;
       A.x[i] += dx * wA; A.y[i] += dy * wA;
       const j2 = bj + 1 === m ? 0 : bj + 1;
       const lam = 1 / ((1 - bt) * (1 - bt) + bt * bt);
       const f0 = (1 - bt) * lam * wB, f1 = bt * lam * wB;
       B.x[bj] -= dx * f0; B.y[bj] -= dy * f0;
       B.x[j2] -= dx * f1; B.y[j2] -= dy * f1;
-      // slime: contacts are sticky, sliding is slow
-      const vx = A.x[i] - A.ox[i], vy = A.y[i] - A.oy[i];
-      A.ox[i] += vx * 0.11; A.oy[i] += vy * 0.11;
+      // slime: relative sliding along a contact is heavily damped
+      const evx = ((B.x[bj] - B.ox[bj]) * (1 - bt) + (B.x[j2] - B.ox[j2]) * bt);
+      const evy = ((B.y[bj] - B.oy[bj]) * (1 - bt) + (B.y[j2] - B.oy[j2]) * bt);
+      const rvx = (A.x[i] - A.ox[i]) - evx, rvy = (A.y[i] - A.oy[i]) - evy;
+      const damp = inside ? 0.16 : 0.08;
+      A.ox[i] += rvx * damp * wA * 2; A.oy[i] += rvy * damp * wA * 2;
     }
     return contact;
   }
@@ -673,7 +710,7 @@
     for (let s = 0; s < SUB; s++) {
       for (const b of blobs) { integrate(b); if (b.mode === 'shelf') anchor(b); }
       for (const b of blobs) {
-        b.membrane(PHYS.membrane);
+        b.membrane(PHYS.stretch, PHYS.crumple);
         b.pressure(PHYS.pressure);
         b.shapeMatch(PHYS.shape);
         b.bounds();
@@ -683,7 +720,7 @@
         const A = blobs[i];
         for (let j = i + 1; j < n; j++) {
           const B = blobs[j];
-          if (A.maxX < B.minX || A.minX > B.maxX || A.maxY < B.minY || A.minY > B.maxY) continue;
+          if (A.maxX < B.minX - STICK_RANGE || A.minX > B.maxX + STICK_RANGE || A.maxY < B.minY - STICK_RANGE || A.minY > B.maxY + STICK_RANGE) continue;
           const tot = A.mass + B.mass, wa = B.mass / tot, wb = A.mass / tot;
           const c1 = collidePoints(A, B, wa, wb);
           const c2 = collidePoints(B, A, wb, wa);
@@ -919,40 +956,19 @@
     ctx.font = `800 ${fs}px ${FONT}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const y = (facesOn ? cy + R * 0.16 : cy) + fs * 0.06;
-    ctx.fillStyle = 'rgba(255,255,255,0.35)';
-    ctx.fillText(txt, cx, y + fs * 0.05);
-    ctx.fillStyle = palFor(k).rim;
+    ctx.fillStyle = '#060606';
     ctx.fillText(txt, cx, y);
   }
 
-  // watery jelly: translucent body, darker rim, wet sheen and highlights that
-  // follow the squished outline
-  function drawJelly(b, cx, cy, R) {
-    const p = palFor(b.k);
-    const g = ctx.createRadialGradient(cx - R * 0.25, cy - R * 0.3, R * 0.05, cx, cy + R * 0.1, R * 1.15);
-    g.addColorStop(0, p.light); g.addColorStop(0.55, p.base); g.addColorStop(1, p.dark);
-    ctx.globalAlpha = 0.86;
-    ctx.fillStyle = g; ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.lineWidth = Math.max(2, R * 0.06); ctx.strokeStyle = p.rim; ctx.globalAlpha = 0.55; ctx.stroke();
-    ctx.globalAlpha = 1;
-    // wet sheen: a shrunken copy of the outline, shifted up-left
-    blobPath(b, 0.74, -R * 0.1, -R * 0.14);
-    ctx.fillStyle = 'rgba(255,255,255,0.13)'; ctx.fill();
-    // bottom glow (light passing through the water)
-    blobPath(b, 0.8, 0, R * 0.12);
-    ctx.lineWidth = Math.max(1.5, R * 0.07); ctx.strokeStyle = 'rgba(255,255,255,0.10)'; ctx.stroke();
-    // specular highlights
-    ctx.fillStyle = 'rgba(255,255,255,0.78)';
-    ctx.beginPath(); ctx.ellipse(cx - R * 0.4, cy - R * 0.46, R * 0.2, R * 0.1, -0.65, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.6)';
-    ctx.beginPath(); ctx.arc(cx - R * 0.12, cy - R * 0.62, Math.max(1.2, R * 0.045), 0, Math.PI * 2); ctx.fill();
+  function drawFlat(b) {
+    ctx.fillStyle = colorFor(b.k);
+    ctx.fill();
   }
 
   function drawBlob(b) {
     const R = b.r * b.scale;
     blobPath(b);
-    drawJelly(b, b.cx, b.cy, R);
+    drawFlat(b);
     if (facesOn) {
       const [vx, vy] = b.velocity();
       const fast = Math.hypot(vx, vy) > 60;
